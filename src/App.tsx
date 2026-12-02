@@ -391,12 +391,15 @@ export default function App() {
     createDefaultContributeForm,
   );
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
+  const [busyReviewIds, setBusyReviewIds] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [applyModalOpen, setApplyModalOpen] = useState(false);
 
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [postForm, setPostForm] = useState<NewPostForm>(createDefaultPostForm);
   const [inviteForm, setInviteForm] = useState<InviteForm>(() =>
-    createDefaultInvite(isSupabaseConfigured ? 1 : INITIAL_VIDEOS[0].id),
+    createDefaultInvite(0),
   );
 
   const [toastMsg, setToastMsg] = useState<string>('');
@@ -2486,8 +2489,10 @@ export default function App() {
       showToast('You do not have video review permissions.');
       return;
     }
+    if (busyReviewIds.has(submissionId)) return;
+
     const item = submissionsQueue.find((s) => s.id === submissionId);
-    if (!item) return;
+    if (!item || item.status !== 'pending') return;
 
     if (decision === 'ok' && !item.checks.every(Boolean)) {
       setSubmissionsQueue((prev) =>
@@ -2496,6 +2501,26 @@ export default function App() {
             ? {
                 ...s,
                 err: 'Complete every item on the checklist before approving.',
+              }
+            : s,
+        ),
+      );
+      return;
+    }
+
+    if (
+      decision === 'ok' &&
+      (!item.title.trim() ||
+        !item.category.trim() ||
+        !item.instructor.trim() ||
+        !item.organization.trim())
+    ) {
+      setSubmissionsQueue((prev) =>
+        prev.map((s) =>
+          s.id === submissionId
+            ? {
+                ...s,
+                err: 'Submission is missing required procedure metadata.',
               }
             : s,
         ),
@@ -2515,29 +2540,95 @@ export default function App() {
     }
 
     if (isSupabaseConfigured) {
-      const { error } = await reviewVideoSubmissionRpc(
-        submissionId,
-        decision,
-        item.checks,
-        item.note,
+      setBusyReviewIds((prev) => new Set(prev).add(submissionId));
+      setSubmissionsQueue((prev) =>
+        prev.map((s) => (s.id === submissionId ? { ...s, err: '' } : s)),
       );
-      if (error) {
+
+      try {
+        const { error } = await reviewVideoSubmissionRpc(
+          submissionId,
+          decision,
+          item.checks,
+          item.note,
+        );
+        if (error) {
+          setSubmissionsQueue((prev) =>
+            prev.map((s) =>
+              s.id === submissionId ? { ...s, err: error } : s,
+            ),
+          );
+          showToast(error);
+          return;
+        }
+
         setSubmissionsQueue((prev) =>
           prev.map((s) =>
-            s.id === submissionId ? { ...s, err: error } : s,
+            s.id === submissionId
+              ? { ...s, status: decision, err: '' }
+              : s,
           ),
         );
-        showToast(error);
-        return;
-      }
 
-      await syncRoleScopedData(user);
-      if (decision === 'ok') {
-        showToast('Approved. It now appears in Home.');
-      } else if (decision === 'chg') {
-        showToast('Sent back with a note.');
-      } else {
-        showToast('Rejected. The contributor is notified.');
+        if (decision === 'ok') {
+          showToast('Approved and published to the Procedure Library.');
+        } else if (decision === 'chg') {
+          showToast('Changes requested. Feedback saved for the contributor.');
+        } else {
+          showToast('Submission rejected and archived.');
+        }
+
+        try {
+          const [subsRes, procsRes] = await Promise.all([
+            fetchVideoSubmissions(),
+            fetchPublishedProcedures(),
+          ]);
+          if (!subsRes.error) {
+            setSubmissionsQueue((prev) => {
+              const draftById = new Map(prev.map((s) => [s.id, s]));
+              return subsRes.submissions.map((remote) => {
+                const localDraft = draftById.get(remote.id);
+                if (localDraft && remote.status === 'pending') {
+                  return {
+                    ...remote,
+                    checks: localDraft.checks,
+                    note: localDraft.note || remote.note,
+                  };
+                }
+                return remote;
+              });
+            });
+          }
+          if (!procsRes.error) {
+            setProceduresError(null);
+            setVideos(
+              applyLikedBaseline(
+                procsRes.procedures,
+                serverLikedProcIdsRef.current,
+              ),
+            );
+            setProceduresReloadSeq((n) => n + 1);
+          }
+        } catch {
+          // Non-fatal refresh error; decision already saved in Supabase.
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to complete video review.';
+        setSubmissionsQueue((prev) =>
+          prev.map((s) =>
+            s.id === submissionId ? { ...s, err: msg } : s,
+          ),
+        );
+        showToast(msg);
+      } finally {
+        setBusyReviewIds((prev) => {
+          const next = new Set(prev);
+          next.delete(submissionId);
+          return next;
+        });
       }
       return;
     }
@@ -3632,6 +3723,13 @@ export default function App() {
   };
 
   const handleSendInvite = async () => {
+    if (!inviteForm.vid || !videos.some((v) => v.id === Number(inviteForm.vid))) {
+      setInviteForm((prev) => ({
+        ...prev,
+        err: 'Choose a published procedure first.',
+      }));
+      return;
+    }
     if (!inviteForm.when) {
       setInviteForm((prev) => ({
         ...prev,
@@ -4583,7 +4681,7 @@ export default function App() {
             onCopyInviteLink={handleCopyInviteLink}
             onSendMessage={handleSendMessage}
             onOpenStudyInvite={() => {
-              setInviteForm(createDefaultInvite(videos[0]?.id ?? 1));
+              setInviteForm(createDefaultInvite(videos[0]?.id ?? 0));
               setSheet({ kind: 'invite' });
             }}
             onSendReminder={handleSendReminder}
@@ -4733,19 +4831,20 @@ export default function App() {
       {reviewQueueOpen && canReviewVideos && (
         <ReviewQueueModal
           queue={submissionsQueue}
+          busyIds={busyReviewIds}
           onToggleCheck={(subId, checkIndex) => {
             setSubmissionsQueue((prev) =>
               prev.map((s) => {
                 if (s.id !== subId) return s;
                 const nextChecks = [...s.checks];
                 nextChecks[checkIndex] = !nextChecks[checkIndex];
-                return { ...s, checks: nextChecks };
+                return { ...s, checks: nextChecks, err: '' };
               }),
             );
           }}
           onChangeNote={(subId, note) => {
             setSubmissionsQueue((prev) =>
-              prev.map((s) => (s.id === subId ? { ...s, note } : s)),
+              prev.map((s) => (s.id === subId ? { ...s, note, err: '' } : s)),
             );
           }}
           onDecide={handleReviewDecision}

@@ -889,24 +889,31 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
                 onChangeInviteForm({
                   ...inviteForm,
                   vid: Number(e.target.value),
+                  err: '',
                 })
               }
               className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
-              {(['nursing', 'surgical'] as const).map((d) => (
-                <optgroup
-                  key={d}
-                  label={d === 'nursing' ? 'Nursing' : 'Surgical'}
-                >
-                  {videos
-                    .filter((v) => v.discipline === d)
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.title}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
+              {videos.length === 0 ? (
+                <option value={0}>No published procedures available yet</option>
+              ) : (
+                (['nursing', 'surgical'] as const).map((d) => {
+                  const groupVideos = videos.filter((v) => v.discipline === d);
+                  if (groupVideos.length === 0) return null;
+                  return (
+                    <optgroup
+                      key={d}
+                      label={d === 'nursing' ? 'Nursing' : 'Surgical'}
+                    >
+                      {groupVideos.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })
+              )}
             </select>
           </div>
 

@@ -188,40 +188,137 @@ export async function fetchProcedureById(procedureId: number): Promise<{
   };
 }
 
+const EXT_TO_VIDEO_MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+};
+
+const ALLOWED_PUBLIC_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+]);
+
+function resolvePromotedVideoMime(blobType: string, storagePath: string): string {
+  const cleanType = blobType.split(';')[0].trim().toLowerCase();
+  if (ALLOWED_PUBLIC_VIDEO_MIMES.has(cleanType)) {
+    return cleanType;
+  }
+  const ext = storagePath.split('.').pop()?.trim().toLowerCase() || '';
+  return EXT_TO_VIDEO_MIME[ext] || 'video/mp4';
+}
+
+function formatStoragePromotionError(rawError: unknown): string {
+  const msg =
+    rawError instanceof Error
+      ? rawError.message
+      : typeof rawError === 'object' &&
+        rawError !== null &&
+        'message' in rawError &&
+        typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message
+      : String(rawError || '');
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed')
+  ) {
+    return 'Network error while publishing the submitted video file to public storage. Check your connection and click Approve and publish again.';
+  }
+  if (
+    lower.includes('row-level security') ||
+    lower.includes('permission denied') ||
+    lower.includes('unauthorized')
+  ) {
+    return 'Admin or reviewer storage permissions are required to publish videos.';
+  }
+  return msg || 'Unable to promote submitted video to public storage.';
+}
+
+function isDuplicateStorageError(rawError: unknown): boolean {
+  const msg =
+    typeof rawError === 'object' &&
+    rawError !== null &&
+    'message' in rawError &&
+    typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message.toLowerCase()
+      : String(rawError || '').toLowerCase();
+  return (
+    msg.includes('already exists') ||
+    msg.includes('duplicate') ||
+    msg.includes('resource already exists')
+  );
+}
+
 export async function promoteSubmissionVideoToPublicStorage(
   storagePath: string,
 ): Promise<{ error?: string }> {
-  if (!storagePath || !isSupabaseConfigured || !supabase) {
+  const cleanPath = storagePath.trim();
+  if (!cleanPath || !isSupabaseConfigured || !supabase) {
     return {};
   }
 
-  const { data: blob, error: downloadErr } = await supabase.storage
-    .from('procedure-submissions')
-    .download(storagePath);
+  try {
+    // Primary path: server-side Storage copy (avoids downloading & re-uploading up to 50 MB in the browser)
+    const { error: copyErr } = await supabase.storage
+      .from('procedure-submissions')
+      .copy(cleanPath, cleanPath, {
+        destinationBucket: 'procedures-public',
+      });
 
-  if (downloadErr || !blob) {
-    return {
-      error:
-        downloadErr?.message ||
-        'Unable to read submitted video from storage for publishing.',
-    };
-  }
-
-  const { error: uploadErr } = await supabase.storage
-    .from('procedures-public')
-    .upload(storagePath, blob, {
-      upsert: false,
-      contentType: blob.type || 'video/mp4',
-    });
-
-  if (uploadErr) {
-    const msg = uploadErr.message.toLowerCase();
-    if (!msg.includes('already exists') && !msg.includes('duplicate')) {
-      return { error: uploadErr.message };
+    if (!copyErr || isDuplicateStorageError(copyErr)) {
+      return {};
     }
-  }
 
-  return {};
+    const copyMsgLower = copyErr.message.toLowerCase();
+    if (
+      copyMsgLower.includes('row-level security') ||
+      copyMsgLower.includes('permission denied') ||
+      copyMsgLower.includes('unauthorized')
+    ) {
+      return { error: formatStoragePromotionError(copyErr) };
+    }
+
+    // Fallback: download and re-upload with normalized video MIME type
+    const { data: blob, error: downloadErr } = await supabase.storage
+      .from('procedure-submissions')
+      .download(cleanPath);
+
+    if (downloadErr || !blob) {
+      return {
+        error: formatStoragePromotionError(
+          downloadErr ||
+            'Unable to read submitted video from storage for publishing.',
+        ),
+      };
+    }
+
+    const contentType = resolvePromotedVideoMime(blob.type || '', cleanPath);
+    const fileName = cleanPath.split('/').pop() || 'procedure.mp4';
+    const uploadBody =
+      blob.type.split(';')[0].trim().toLowerCase() === contentType
+        ? blob
+        : new File([blob], fileName, { type: contentType });
+
+    const { error: uploadErr } = await supabase.storage
+      .from('procedures-public')
+      .upload(cleanPath, uploadBody, {
+        upsert: false,
+        contentType,
+      });
+
+    if (uploadErr && !isDuplicateStorageError(uploadErr)) {
+      return { error: formatStoragePromotionError(uploadErr) };
+    }
+
+    return {};
+  } catch (err) {
+    return { error: formatStoragePromotionError(err) };
+  }
 }
 
 export async function fetchMySavedProcedureIds(userId: string): Promise<{

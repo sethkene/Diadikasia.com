@@ -578,6 +578,48 @@ export async function submitVideoForReviewToSupabase(params: {
   };
 }
 
+function formatReviewError(
+  rawError: unknown,
+  stage: 'auth' | 'lookup' | 'rpc',
+): string {
+  const msg =
+    rawError instanceof Error
+      ? rawError.message
+      : typeof rawError === 'object' &&
+        rawError !== null &&
+        'message' in rawError &&
+        typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message
+      : String(rawError || '');
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('err_connection')
+  ) {
+    if (stage === 'auth') {
+      return 'Network error verifying your reviewer session. Check your connection and try again.';
+    }
+    if (stage === 'lookup') {
+      return 'Network error loading submission details before publishing. Check your connection and try again.';
+    }
+    return 'Network error communicating with Supabase while saving this review decision. Check your connection and try again.';
+  }
+
+  if (
+    lower.includes('insufficient permissions') ||
+    lower.includes('row-level security') ||
+    lower.includes('permission denied')
+  ) {
+    return 'Your account does not have active video review permissions in the database.';
+  }
+
+  return msg || 'Unable to complete video review.';
+}
+
 export async function reviewVideoSubmissionRpc(
   submissionId: number,
   decision: Exclude<SubmissionStatus, 'pending'>,
@@ -588,19 +630,81 @@ export async function reviewVideoSubmissionRpc(
     return { error: supabaseConfigError };
   }
 
-  if (decision === 'ok') {
-    const { data: subRow, error: subErr } = await supabase
-      .from('video_submissions')
-      .select('storage_path')
-      .eq('id', submissionId)
-      .maybeSingle();
+  try {
+    const { data: sessionData, error: sessionErr } =
+      await supabase.auth.getSession();
+    if (sessionErr) {
+      return { error: formatReviewError(sessionErr, 'auth') };
+    }
+    if (!sessionData?.session?.user) {
+      return {
+        error: 'Your session has expired. Please sign in again before reviewing.',
+      };
+    }
+  } catch (err) {
+    return { error: formatReviewError(err, 'auth') };
+  }
 
-    if (subErr) {
-      return { error: subErr.message };
+  if (decision === 'ok') {
+    type ReviewSubmissionLookup = {
+      storage_path: string | null;
+      external_video_url: string | null;
+      status: SubmissionStatus;
+      title: string;
+      category: string;
+      instructor_display: string;
+      organization: string;
+    };
+
+    let subRow: ReviewSubmissionLookup | null = null;
+
+    try {
+      const { data, error: subErr } = await supabase
+        .from('video_submissions')
+        .select(
+          'storage_path, external_video_url, status, title, category, instructor_display, organization',
+        )
+        .eq('id', submissionId)
+        .maybeSingle();
+
+      if (subErr) {
+        return { error: formatReviewError(subErr, 'lookup') };
+      }
+      subRow = (data as ReviewSubmissionLookup | null) ?? null;
+    } catch (err) {
+      return { error: formatReviewError(err, 'lookup') };
+    }
+
+    if (!subRow) {
+      return { error: 'Submission could not be found.' };
+    }
+
+    if (subRow.status === 'ok') {
+      return { error: 'This submission has already been published.' };
+    }
+
+    if (
+      !subRow.title?.trim() ||
+      !subRow.category?.trim() ||
+      !subRow.instructor_display?.trim() ||
+      !subRow.organization?.trim()
+    ) {
+      return {
+        error: 'Submission is missing required procedure metadata and cannot be published.',
+      };
     }
 
     const storagePath =
-      typeof subRow?.storage_path === 'string' ? subRow.storage_path.trim() : '';
+      typeof subRow.storage_path === 'string' ? subRow.storage_path.trim() : '';
+    const externalUrl =
+      typeof subRow.external_video_url === 'string'
+        ? subRow.external_video_url.trim()
+        : '';
+
+    if (!storagePath && !externalUrl) {
+      return { error: 'Submission has no uploaded video file to publish.' };
+    }
+
     if (storagePath) {
       const { error: promoteErr } =
         await promoteSubmissionVideoToPublicStorage(storagePath);
@@ -610,18 +714,22 @@ export async function reviewVideoSubmissionRpc(
     }
   }
 
-  const { data, error } = await supabase.rpc('review_video_submission', {
-    p_submission_id: submissionId,
-    p_decision: decision,
-    p_checklist: checklist,
-    p_note: note,
-  });
+  try {
+    const { data, error } = await supabase.rpc('review_video_submission', {
+      p_submission_id: submissionId,
+      p_decision: decision,
+      p_checklist: checklist,
+      p_note: note.trim(),
+    });
 
-  if (error) {
-    return { error: error.message };
+    if (error) {
+      return { error: formatReviewError(error, 'rpc') };
+    }
+
+    return { procedureId: typeof data === 'number' ? data : null };
+  } catch (err) {
+    return { error: formatReviewError(err, 'rpc') };
   }
-
-  return { procedureId: typeof data === 'number' ? data : null };
 }
 
 interface ReportRow {
