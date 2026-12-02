@@ -105,6 +105,7 @@ import {
   submitInstructorApplicationToSupabase,
   submitPostReportToSupabase,
   submitVideoForReviewToSupabase,
+  validateSubmissionVideoFile,
 } from './services/rbac';
 import {
   addReelCommentInSupabase,
@@ -385,6 +386,7 @@ export default function App() {
   );
   const [contributeOpen, setContributeOpen] = useState(false);
   const [contributeSubmitted, setContributeSubmitted] = useState(false);
+  const [contributeSubmitting, setContributeSubmitting] = useState(false);
   const [contributeForm, setContributeForm] = useState<ContributeForm>(
     createDefaultContributeForm,
   );
@@ -405,6 +407,10 @@ export default function App() {
   const inFlightAuthUserIdRef = useRef<string | null>(null);
   const recoveryModeRef = useRef<boolean>(false);
   const contributeFileRef = useRef<File | null>(null);
+  const contributeUploadedRef = useRef<{ file: File; storagePath: string } | null>(
+    null,
+  );
+  const contributeGenTimerRef = useRef<number | null>(null);
   const postFileRef = useRef<File | null>(null);
   const lastProfileRefreshRef = useRef<number>(0);
   const lastDiscoverRefreshRef = useRef<number>(0);
@@ -983,6 +989,7 @@ export default function App() {
     sheet,
     reviewQueueOpen,
     contributeOpen,
+    contributeSubmitting,
     applyModalOpen,
     openVideoId,
     activeChat,
@@ -993,6 +1000,7 @@ export default function App() {
     sheet,
     reviewQueueOpen,
     contributeOpen,
+    contributeSubmitting,
     applyModalOpen,
     openVideoId,
     activeChat,
@@ -1016,7 +1024,15 @@ export default function App() {
         return true;
       }
       if (s.contributeOpen) {
-        setContributeOpen(false);
+        if (!s.contributeSubmitting) {
+          if (contributeGenTimerRef.current) {
+            window.clearTimeout(contributeGenTimerRef.current);
+            contributeGenTimerRef.current = null;
+          }
+          contributeFileRef.current = null;
+          contributeUploadedRef.current = null;
+          setContributeOpen(false);
+        }
         return true;
       }
       if (s.applyModalOpen) {
@@ -1786,6 +1802,13 @@ export default function App() {
     setAuthMode('in');
     setActiveTab('home');
     setOpenVideoId(null);
+    if (contributeGenTimerRef.current) {
+      window.clearTimeout(contributeGenTimerRef.current);
+      contributeGenTimerRef.current = null;
+    }
+    contributeFileRef.current = null;
+    contributeUploadedRef.current = null;
+    setContributeSubmitting(false);
     setContributeOpen(false);
     setReviewQueueOpen(false);
     setApplyModalOpen(false);
@@ -2243,24 +2266,80 @@ export default function App() {
     setPracticeSession(p);
   };
 
+  const revokeContributeObjectUrl = (url: string) => {
+    if (url && url.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const handleOpenContribute = () => {
     if (!canContribute) {
       setActiveTab('me');
       setApplyModalOpen(true);
       return;
     }
+    if (contributeGenTimerRef.current) {
+      window.clearTimeout(contributeGenTimerRef.current);
+      contributeGenTimerRef.current = null;
+    }
+    revokeContributeObjectUrl(contributeForm.url);
     contributeFileRef.current = null;
+    contributeUploadedRef.current = null;
     const defaults = createDefaultContributeForm();
     defaults.by = user.qualifications
       ? `${user.name}, ${user.qualifications.split('·')[0].trim()}`
       : user.name;
     setContributeForm(defaults);
     setContributeSubmitted(false);
+    setContributeSubmitting(false);
     setContributeOpen(true);
   };
 
+  const handleCloseContribute = () => {
+    if (contributeSubmitting) return;
+    if (contributeGenTimerRef.current) {
+      window.clearTimeout(contributeGenTimerRef.current);
+      contributeGenTimerRef.current = null;
+    }
+    revokeContributeObjectUrl(contributeForm.url);
+    contributeFileRef.current = null;
+    contributeUploadedRef.current = null;
+    setContributeOpen(false);
+  };
+
+  const handleContributeFormChange = (next: ContributeForm) => {
+    setContributeForm(next.errors.length > 0 ? { ...next, errors: [] } : next);
+  };
+
   const handlePickContributeFile = (file: File) => {
+    if (contributeSubmitting) return;
+    if (contributeGenTimerRef.current) {
+      window.clearTimeout(contributeGenTimerRef.current);
+      contributeGenTimerRef.current = null;
+    }
+
+    const validation = validateSubmissionVideoFile(file);
+    if (!validation.valid) {
+      revokeContributeObjectUrl(contributeForm.url);
+      contributeFileRef.current = null;
+      contributeUploadedRef.current = null;
+      setContributeForm((prev) => ({
+        ...prev,
+        url: '',
+        name: '',
+        genState: 0,
+        errors: [validation.error || 'Select a valid MP4, MOV, or WebM video.'],
+      }));
+      return;
+    }
+
+    revokeContributeObjectUrl(contributeForm.url);
     contributeFileRef.current = file;
+    contributeUploadedRef.current = null;
     let url = '';
     try {
       url = URL.createObjectURL(file);
@@ -2272,21 +2351,36 @@ export default function App() {
       url,
       name: file.name,
       genState: 1,
+      errors: [],
     }));
-    window.setTimeout(() => {
+    contributeGenTimerRef.current = window.setTimeout(() => {
+      contributeGenTimerRef.current = null;
       setContributeForm((prev) => ({ ...prev, genState: 2 }));
     }, 1500);
   };
 
   const handleSubmitContribute = async () => {
+    if (contributeSubmitting) return;
     if (!canContribute) {
       showToast('Verified instructor or admin access is required to submit videos.');
       return;
     }
 
     const f = contributeForm;
+    const pickedFile = contributeFileRef.current;
+    const uploadedMatch =
+      pickedFile && contributeUploadedRef.current?.file === pickedFile
+        ? contributeUploadedRef.current.storagePath
+        : undefined;
     const errors: string[] = [];
-    if (!f.name) errors.push('Add a video file.');
+    if (!f.name || (!pickedFile && !uploadedMatch)) {
+      errors.push('Add a video file.');
+    } else if (pickedFile && !uploadedMatch) {
+      const fileCheck = validateSubmissionVideoFile(pickedFile);
+      if (!fileCheck.valid) {
+        errors.push(fileCheck.error || 'Select a valid MP4, MOV, or WebM video.');
+      }
+    }
     if (!f.category) errors.push('Choose a category.');
     if (!f.title.trim()) errors.push('Add a procedure title.');
     if (!f.by.trim()) errors.push('Add your name and credentials.');
@@ -2303,23 +2397,59 @@ export default function App() {
       return;
     }
 
-    if (isSupabaseConfigured && user.id) {
-      const { submission, error } = await submitVideoForReviewToSupabase({
-        userId: user.id,
-        email: user.email,
-        form: f,
-        file: contributeFileRef.current,
-      });
-      if (error || !submission) {
+    if (isSupabaseConfigured) {
+      if (!user.id) {
         setContributeForm((prev) => ({
           ...prev,
-          errors: [error || 'Unable to submit video for review.'],
+          errors: [
+            'Please sign in with your verified instructor account before submitting a video.',
+          ],
         }));
         return;
       }
-      contributeFileRef.current = null;
-      setSubmissionsQueue((prev) => [submission, ...prev]);
-      setContributeSubmitted(true);
+
+      setContributeSubmitting(true);
+      try {
+        const { submission, uploadedStoragePath, error } =
+          await submitVideoForReviewToSupabase({
+            userId: user.id,
+            email: user.email,
+            form: f,
+            file: pickedFile,
+            existingStoragePath: uploadedMatch,
+          });
+        if (error || !submission) {
+          if (uploadedStoragePath && pickedFile) {
+            contributeUploadedRef.current = {
+              file: pickedFile,
+              storagePath: uploadedStoragePath,
+            };
+          }
+          setContributeForm((prev) => ({
+            ...prev,
+            errors: [error || 'Unable to submit video for review.'],
+          }));
+          return;
+        }
+        if (submission.url !== f.url) {
+          revokeContributeObjectUrl(f.url);
+        }
+        contributeFileRef.current = null;
+        contributeUploadedRef.current = null;
+        setSubmissionsQueue((prev) => [submission, ...prev]);
+        setContributeSubmitted(true);
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unexpected network error while submitting your video. Please try again.';
+        setContributeForm((prev) => ({
+          ...prev,
+          errors: [message],
+        }));
+      } finally {
+        setContributeSubmitting(false);
+      }
       return;
     }
 
@@ -2343,6 +2473,7 @@ export default function App() {
     };
 
     contributeFileRef.current = null;
+    contributeUploadedRef.current = null;
     setSubmissionsQueue((prev) => [...prev, newSubmission]);
     setContributeSubmitted(true);
   };
@@ -4587,12 +4718,13 @@ export default function App() {
         <ContributeModal
           form={contributeForm}
           submittedOk={contributeSubmitted}
-          onChange={setContributeForm}
+          submitting={contributeSubmitting}
+          onChange={handleContributeFormChange}
           onPickFile={handlePickContributeFile}
           onSubmit={handleSubmitContribute}
-          onClose={() => setContributeOpen(false)}
+          onClose={handleCloseContribute}
           onSeeSubmissions={() => {
-            setContributeOpen(false);
+            handleCloseContribute();
             setActiveTab('me');
           }}
         />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
 import { CATEGORIES, REGIONS } from '../data/seed';
 import type { ContributeForm, Discipline, Region } from '../types';
@@ -6,6 +6,7 @@ import type { ContributeForm, Discipline, Region } from '../types';
 interface ContributeModalProps {
   form: ContributeForm;
   submittedOk: boolean;
+  submitting?: boolean;
   onChange: (next: ContributeForm) => void;
   onPickFile: (file: File) => void;
   onSubmit: () => void;
@@ -18,6 +19,7 @@ const DRAFT_TIMESTAMPS = ['00:12', '01:05', '02:40', '04:10', '05:30'];
 export const ContributeModal: React.FC<ContributeModalProps> = ({
   form,
   submittedOk,
+  submitting = false,
   onChange,
   onPickFile,
   onSubmit,
@@ -25,9 +27,17 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
   onSeeSubmissions,
 }) => {
   const [dragging, setDragging] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (form.errors.length > 0 && !submittedOk) {
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [form.errors, submittedOk]);
 
   return (
     <div
+      ref={scrollRef}
       className="fixed inset-0 z-30 bg-slate-50 overflow-y-auto"
       role="dialog"
       aria-modal="true"
@@ -40,8 +50,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
           ) : (
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="text-sm font-semibold text-teal-600 hover:text-teal-700 min-h-[44px] px-2 -ml-2"
+              className="text-sm font-semibold text-teal-600 hover:text-teal-700 disabled:opacity-50 min-h-[44px] px-2 -ml-2"
             >
               Cancel
             </button>
@@ -115,10 +126,12 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
 
             <label
               onDragEnter={(e) => {
+                if (submitting) return;
                 e.preventDefault();
                 setDragging(true);
               }}
               onDragOver={(e) => {
+                if (submitting) return;
                 e.preventDefault();
                 setDragging(true);
               }}
@@ -129,13 +142,16 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
+                if (submitting) return;
                 const file = e.dataTransfer.files[0];
                 if (file) onPickFile(file);
               }}
-              className={`block border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-colors ${
-                dragging
-                  ? 'border-teal-500 bg-teal-50'
-                  : 'border-slate-300 bg-white hover:border-teal-400'
+              className={`block border-2 border-dashed rounded-2xl p-7 text-center transition-colors ${
+                submitting
+                  ? 'border-slate-200 bg-slate-100 cursor-not-allowed opacity-70'
+                  : dragging
+                  ? 'border-teal-500 bg-teal-50 cursor-pointer'
+                  : 'border-slate-300 bg-white hover:border-teal-400 cursor-pointer'
               }`}
             >
               <UploadCloud className="w-7 h-7 text-teal-600 mx-auto mb-2" />
@@ -145,14 +161,16 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                   : 'Drag a video here, or tap to choose one'}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                MP4 or MOV. Filming on a phone is fine.
+                MP4, MOV, or WebM (up to 50 MB). Filming on a phone is fine.
               </div>
               <input
                 type="file"
-                accept="video/*"
+                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
                 hidden
+                disabled={submitting}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (file) onPickFile(file);
                 }}
               />
@@ -186,13 +204,14 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                       </span>
                       <input
                         type="text"
+                        disabled={submitting}
                         value={form.steps[i] || ''}
                         onChange={(e) => {
                           const nextSteps = [...form.steps];
                           nextSteps[i] = e.target.value;
                           onChange({ ...form, steps: nextSteps });
                         }}
-                        className="flex-1 border border-slate-300 bg-white rounded-xl px-3 py-2 min-h-[40px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="flex-1 border border-slate-300 bg-white rounded-xl px-3 py-2 min-h-[40px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                       />
                     </div>
                   ))}
@@ -210,10 +229,11 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                     <button
                       key={d}
                       type="button"
+                      disabled={submitting}
                       onClick={() =>
                         onChange({ ...form, discipline: d, category: '' })
                       }
-                      className={`py-2 rounded-lg text-sm font-semibold transition-colors min-h-[40px] ${
+                      className={`py-2 rounded-lg text-sm font-semibold transition-colors min-h-[40px] disabled:opacity-60 ${
                         form.discipline === d
                           ? 'bg-teal-600 text-white'
                           : 'text-slate-600 hover:text-slate-900'
@@ -235,11 +255,12 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                   </label>
                   <select
                     id="contrib-cat"
+                    disabled={submitting}
                     value={form.category}
                     onChange={(e) =>
                       onChange({ ...form, category: e.target.value })
                     }
-                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                   >
                     <option value="">Choose a category</option>
                     {CATEGORIES[form.discipline].map((cat) => (
@@ -259,11 +280,12 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                   </label>
                   <select
                     id="contrib-region"
+                    disabled={submitting}
                     value={form.region}
                     onChange={(e) =>
                       onChange({ ...form, region: e.target.value as Region })
                     }
-                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                   >
                     {REGIONS.map((r) => (
                       <option key={r} value={r}>
@@ -284,10 +306,11 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 <input
                   id="contrib-title"
                   type="text"
+                  disabled={submitting}
                   value={form.title}
                   onChange={(e) => onChange({ ...form, title: e.target.value })}
                   placeholder="e.g. Manual blood pressure measurement"
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                 />
               </div>
 
@@ -301,10 +324,11 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 <input
                   id="contrib-by"
                   type="text"
+                  disabled={submitting}
                   value={form.by}
                   onChange={(e) => onChange({ ...form, by: e.target.value })}
                   placeholder="e.g. Amina Garba, RN, Nurse Educator"
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                 />
               </div>
 
@@ -318,9 +342,10 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 <input
                   id="contrib-org"
                   type="text"
+                  disabled={submitting}
                   value={form.org}
                   onChange={(e) => onChange({ ...form, org: e.target.value })}
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                 />
               </div>
 
@@ -328,6 +353,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={submitting}
                     checked={form.ownsRights}
                     onChange={(e) =>
                       onChange({ ...form, ownsRights: e.target.checked })
@@ -343,6 +369,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={submitting}
                     checked={form.patientConsent}
                     onChange={(e) =>
                       onChange({ ...form, patientConsent: e.target.checked })
@@ -357,12 +384,21 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
               </div>
             </div>
 
+            {form.errors.length > 0 && (
+              <p className="text-xs font-medium text-red-700 px-1" role="status">
+                {form.errors.length === 1
+                  ? form.errors[0]
+                  : `${form.errors.length} items need attention above before submitting.`}
+              </p>
+            )}
+
             <button
               type="button"
+              disabled={submitting}
               onClick={onSubmit}
-              className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm min-h-[46px] transition-colors"
+              className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm min-h-[46px] transition-colors"
             >
-              Submit for review
+              {submitting ? 'Uploading video & submitting…' : 'Submit for review'}
             </button>
           </div>
         )}

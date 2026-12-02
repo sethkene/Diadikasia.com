@@ -229,16 +229,144 @@ interface VideoSubmissionRow {
   status: SubmissionStatus;
 }
 
+export const SUBMISSION_VIDEO_BUCKET = 'procedure-submissions';
+export const MAX_SUBMISSION_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB (matches bucket limit)
+
+const ALLOWED_SUBMISSION_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+]);
+
+const SUBMISSION_EXT_TO_MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+};
+
+const SUBMISSION_MIME_ALIASES: Record<string, string> = {
+  'video/mp4': 'video/mp4',
+  'video/x-m4v': 'video/mp4',
+  'video/quicktime': 'video/quicktime',
+  'video/mov': 'video/quicktime',
+  'video/x-quicktime': 'video/quicktime',
+  'video/webm': 'video/webm',
+};
+
+export function validateSubmissionVideoFile(file: File): {
+  valid: boolean;
+  error?: string;
+  resolvedContentType?: string;
+} {
+  if (!file || file.size <= 0) {
+    return { valid: false, error: 'Selected video file is empty.' };
+  }
+  if (file.size > MAX_SUBMISSION_VIDEO_BYTES) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    return {
+      valid: false,
+      error: `Video is ${sizeMb} MB, which exceeds the 50 MB limit. Please compress or trim it before uploading.`,
+    };
+  }
+
+  const baseMime = file.type.split(';')[0].trim().toLowerCase();
+  const ext = file.name.split('.').pop()?.trim().toLowerCase() || '';
+  const mappedAlias = baseMime ? SUBMISSION_MIME_ALIASES[baseMime] : undefined;
+  const mappedExt = SUBMISSION_EXT_TO_MIME[ext];
+
+  if (baseMime && !mappedAlias) {
+    if (
+      (baseMime === 'application/octet-stream' || baseMime === 'binary/octet-stream') &&
+      mappedExt
+    ) {
+      return { valid: true, resolvedContentType: mappedExt };
+    }
+    return {
+      valid: false,
+      error: 'Videos must be MP4, MOV (QuickTime), or WebM.',
+    };
+  }
+
+  const resolvedContentType = mappedAlias || mappedExt;
+  if (!resolvedContentType || !ALLOWED_SUBMISSION_VIDEO_MIMES.has(resolvedContentType)) {
+    return {
+      valid: false,
+      error: 'Videos must be MP4, MOV (QuickTime), or WebM.',
+    };
+  }
+
+  return { valid: true, resolvedContentType };
+}
+
+function formatSubmissionError(
+  rawError: unknown,
+  stage: 'auth' | 'upload' | 'database',
+): string {
+  const msg =
+    rawError instanceof Error
+      ? rawError.message
+      : typeof rawError === 'object' &&
+        rawError !== null &&
+        'message' in rawError &&
+        typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message
+      : String(rawError || '');
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('err_connection')
+  ) {
+    if (stage === 'upload') {
+      return 'Network error while uploading your video (Failed to fetch). Check your internet connection, verify the file is 50 MB or smaller (MP4, MOV, or WebM), and try again.';
+    }
+    if (stage === 'database') {
+      return 'Your video uploaded, but saving the submission failed due to a network error. Tap Submit for review again to retry saving.';
+    }
+    return 'Network error verifying your instructor session. Check your connection and try again.';
+  }
+
+  if (
+    lower.includes('maximum allowed size') ||
+    lower.includes('payload too large') ||
+    lower.includes('413') ||
+    lower.includes('entity too large')
+  ) {
+    return 'Video exceeds the 50 MB upload limit. Please compress or trim the video and try again.';
+  }
+
+  if (lower.includes('mime') && lower.includes('not supported')) {
+    return 'Unsupported video format. Please upload an MP4, MOV, or WebM file.';
+  }
+
+  if (
+    lower.includes('row-level security') ||
+    lower.includes('permission denied') ||
+    lower.includes('unauthorized')
+  ) {
+    return 'Verified instructor permissions are required in Supabase to submit videos. Refresh your session or contact an admin.';
+  }
+
+  return msg || 'Unable to submit video for review.';
+}
+
 async function resolveSubmissionVideoUrl(
   storagePath: string,
   externalUrl: string | null,
 ): Promise<string> {
   if (externalUrl) return externalUrl;
   if (!storagePath || !supabase) return '';
-  const { data } = await supabase.storage
-    .from('procedure-submissions')
-    .createSignedUrl(storagePath, 3600);
-  return data?.signedUrl || '';
+  try {
+    const { data } = await supabase.storage
+      .from(SUBMISSION_VIDEO_BUCKET)
+      .createSignedUrl(storagePath, 3600);
+    return data?.signedUrl || '';
+  } catch {
+    return '';
+  }
 }
 
 export async function fetchVideoSubmissions(): Promise<{
@@ -301,80 +429,151 @@ export async function submitVideoForReviewToSupabase(params: {
   email: string;
   form: ContributeForm;
   file?: File | null;
-}): Promise<{ submission?: SubmissionItem; error?: string }> {
+  existingStoragePath?: string;
+}): Promise<{
+  submission?: SubmissionItem;
+  uploadedStoragePath?: string;
+  error?: string;
+}> {
   if (!isSupabaseConfigured || !supabase) {
     return { error: supabaseConfigError };
   }
 
-  const { userId, email, form, file } = params;
-  let storagePath = '';
+  const { userId, email, form, file, existingStoragePath } = params;
+  let effectiveUserId = userId;
+  let effectiveEmail = email;
 
-  if (file) {
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `${userId}/${Date.now()}-${safeName}`;
-    const { error: uploadErr } = await supabase.storage
-      .from('procedure-submissions')
-      .upload(path, file, { upsert: false });
-
-    if (uploadErr) {
-      return { error: uploadErr.message };
+  try {
+    const { data: sessionData, error: sessionErr } =
+      await supabase.auth.getSession();
+    if (sessionErr) {
+      return { error: formatSubmissionError(sessionErr, 'auth') };
     }
-    storagePath = path;
+    const sessionUser = sessionData?.session?.user;
+    if (!sessionUser) {
+      return {
+        error: 'Your session has expired. Please sign in again before submitting.',
+      };
+    }
+    effectiveUserId = sessionUser.id;
+    effectiveEmail = sessionUser.email || effectiveEmail;
+  } catch (err) {
+    return { error: formatSubmissionError(err, 'auth') };
+  }
+
+  let storagePath = (existingStoragePath || '').trim();
+
+  if (!storagePath) {
+    if (!file) {
+      return { error: 'Add a video file before submitting.' };
+    }
+
+    const validation = validateSubmissionVideoFile(file);
+    if (!validation.valid || !validation.resolvedContentType) {
+      return { error: validation.error || 'Invalid video file.' };
+    }
+
+    const safeName =
+      file.name
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .replace(/\.{2,}/g, '.')
+        .replace(/^\.+/, '') || 'video.mp4';
+    const path = `${effectiveUserId}/${Date.now()}-${safeName}`;
+    const resolvedMime = validation.resolvedContentType;
+    const baseFileMime = file.type.split(';')[0].trim().toLowerCase();
+    const uploadBody =
+      baseFileMime === resolvedMime
+        ? file
+        : new File([file], safeName, {
+            type: resolvedMime,
+            lastModified: file.lastModified,
+          });
+
+    try {
+      const { error: uploadErr } = await supabase.storage
+        .from(SUBMISSION_VIDEO_BUCKET)
+        .upload(path, uploadBody, {
+          upsert: false,
+          contentType: resolvedMime,
+        });
+
+      if (uploadErr) {
+        return { error: formatSubmissionError(uploadErr, 'upload') };
+      }
+      storagePath = path;
+    } catch (err) {
+      return { error: formatSubmissionError(err, 'upload') };
+    }
   }
 
   const cleanedSteps = form.steps.map((s) => s.trim()).filter(Boolean);
 
-  const { data: inserted, error } = await supabase
-    .from('video_submissions')
-    .insert({
-      submitted_by: userId,
-      submitted_by_email: email.trim().toLowerCase(),
-      discipline: form.discipline,
-      category: form.category,
-      title: form.title.trim(),
-      instructor_display: form.by.trim(),
-      organization: form.org.trim(),
-      region: form.region,
-      duration: 'New',
-      storage_path: storagePath,
-      steps: cleanedSteps,
-      owns_rights: form.ownsRights,
-      patient_consent: form.patientConsent,
-      status: 'pending',
-    })
-    .select(
-      'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, external_video_url, steps, checklist, reviewer_note, status',
-    )
-    .single();
+  let inserted: VideoSubmissionRow | null = null;
+  try {
+    const { data, error } = await supabase
+      .from('video_submissions')
+      .insert({
+        submitted_by: effectiveUserId,
+        submitted_by_email: effectiveEmail.trim().toLowerCase(),
+        discipline: form.discipline,
+        category: form.category,
+        title: form.title.trim(),
+        instructor_display: form.by.trim(),
+        organization: form.org.trim(),
+        region: form.region,
+        duration: 'New',
+        storage_path: storagePath,
+        steps: cleanedSteps,
+        owns_rights: form.ownsRights,
+        patient_consent: form.patientConsent,
+        status: 'pending',
+      })
+      .select(
+        'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, external_video_url, steps, checklist, reviewer_note, status',
+      )
+      .single();
 
-  if (error || !inserted) {
+    if (error || !data) {
+      return {
+        uploadedStoragePath: storagePath,
+        error: formatSubmissionError(
+          error || 'Unable to submit video for review.',
+          'database',
+        ),
+      };
+    }
+
+    inserted = data as VideoSubmissionRow;
+  } catch (err) {
     return {
-      error: error?.message || 'Unable to submit video for review.',
+      uploadedStoragePath: storagePath,
+      error: formatSubmissionError(err, 'database'),
     };
   }
 
-  const row = inserted as VideoSubmissionRow;
   const resolvedUrl =
-    (await resolveSubmissionVideoUrl(row.storage_path, row.external_video_url)) ||
-    form.url;
+    (await resolveSubmissionVideoUrl(
+      inserted.storage_path,
+      inserted.external_video_url,
+    )) || form.url;
 
   return {
     submission: {
-      id: row.id,
-      submittedByEmail: row.submitted_by_email,
-      discipline: row.discipline,
-      category: row.category,
-      title: row.title,
-      instructor: row.instructor_display,
-      organization: row.organization,
-      region: row.region,
-      duration: row.duration || 'New',
+      id: inserted.id,
+      submittedByEmail: inserted.submitted_by_email,
+      discipline: inserted.discipline,
+      category: inserted.category,
+      title: inserted.title,
+      instructor: inserted.instructor_display,
+      organization: inserted.organization,
+      region: inserted.region,
+      duration: inserted.duration || 'New',
       url: resolvedUrl,
       steps: cleanedSteps,
       checks: [false, false, false, false, false],
       note: '',
       err: '',
-      status: row.status,
+      status: inserted.status,
     },
   };
 }
