@@ -49,6 +49,7 @@ export interface ReportedPost {
 
 export interface ProcedureVideo {
   id: number;
+  authorId?: string;
   discipline: Discipline;
   category: string;
   title: string;
@@ -61,6 +62,9 @@ export interface ProcedureVideo {
   views: number;
   likes: number;
   daysAgo: number;
+  storagePath?: string;
+  thumbnailPath?: string;
+  thumbnailUrl?: string;
   videoUrl?: string;
 }
 
@@ -270,6 +274,8 @@ export interface SubmissionItem {
   region: Region;
   duration: string;
   url: string;
+  thumbnailPath?: string;
+  thumbnailUrl?: string;
   steps: string[];
   checks: boolean[];
   note: string;

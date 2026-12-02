@@ -410,10 +410,21 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
                     className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50/40 text-left transition-colors"
                   >
                     <div
-                      className="w-12 h-10 rounded-lg flex items-center justify-center text-white shrink-0"
+                      className="relative w-12 h-10 rounded-lg overflow-hidden flex items-center justify-center text-white shrink-0"
                       style={{ background: getProcedureGradient(v.hue) }}
                     >
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                      {v.thumbnailUrl && (
+                        <img
+                          src={v.thumbnailUrl}
+                          alt={v.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      )}
+                      <div className="relative z-10 w-6 h-6 rounded-full bg-black/45 flex items-center justify-center">
+                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      </div>
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-xs sm:text-sm text-slate-900 truncate">

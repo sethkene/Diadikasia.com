@@ -1,5 +1,6 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { getProcedureGradient } from '../utils/format';
+import { getCachedBrowserFrameThumbnail } from '../utils/videoThumbnail';
 
 export const BrandMark: React.FC<{ width?: number; className?: string }> = ({
   width = 34,
@@ -101,42 +102,130 @@ export const ProcedureThumbnail: React.FC<{
   hue: number;
   category: string;
   duration: string;
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  title?: string;
   heightClass?: string;
-}> = ({ hue, category, duration, heightClass = 'h-36' }) => {
+}> = ({
+  hue,
+  category,
+  duration,
+  thumbnailUrl,
+  videoUrl,
+  title,
+  heightClass = 'h-36',
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [fallbackThumbUrl, setFallbackThumbUrl] = useState<string | null>(null);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const activeSrc = thumbnailUrl || fallbackThumbUrl || undefined;
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgFailed(false);
+  }, [activeSrc]);
+
+  useEffect(() => {
+    if (thumbnailUrl || !videoUrl) {
+      setFallbackThumbUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    const node = containerRef.current;
+
+    const loadFrame = () => {
+      void getCachedBrowserFrameThumbnail(videoUrl).then((url) => {
+        if (!cancelled && url) {
+          setFallbackThumbUrl(url);
+        }
+      });
+    };
+
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      loadFrame();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          loadFrame();
+        }
+      },
+      { rootMargin: '200px' },
+    );
+
+    observer.observe(node);
+
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [thumbnailUrl, videoUrl]);
+
+  const showImage = Boolean(activeSrc && !imgFailed);
+
   return (
     <div
+      ref={containerRef}
       className={`relative w-full ${heightClass} overflow-hidden flex items-center justify-center text-white`}
       style={{ background: getProcedureGradient(hue) }}
     >
-      {/* Subtle clinical grid overlay */}
-      <svg
-        className="absolute inset-0 w-full h-full text-white pointer-events-none"
-        viewBox="0 0 140 116"
-        preserveAspectRatio="xMidYMid slice"
-        aria-hidden="true"
-      >
-        <defs>
-          <pattern
-            id={`grid-${hue}`}
-            width="20"
-            height="20"
-            patternUnits="userSpaceOnUse"
-          >
-            <path
-              d="M 20 0 L 0 0 0 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="0.5"
-              opacity="0.09"
-            />
-          </pattern>
-        </defs>
-        <rect width="140" height="116" fill={`url(#grid-${hue})`} />
-        {getCategoryMotif(category)}
-      </svg>
+      {showImage && (
+        <img
+          src={activeSrc}
+          alt={title ? `${title} preview` : category}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => setImgLoaded(true)}
+          onError={() => {
+            setImgFailed(true);
+            setImgLoaded(false);
+          }}
+          className={`absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+
+      {/* Subtle clinical grid overlay (shown when no image frame is loaded yet) */}
+      {(!showImage || !imgLoaded) && (
+        <svg
+          className="absolute inset-0 w-full h-full text-white pointer-events-none"
+          viewBox="0 0 140 116"
+          preserveAspectRatio="xMidYMid slice"
+          aria-hidden="true"
+        >
+          <defs>
+            <pattern
+              id={`grid-${hue}`}
+              width="20"
+              height="20"
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 20 0 L 0 0 0 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="0.5"
+                opacity="0.09"
+              />
+            </pattern>
+          </defs>
+          <rect width="140" height="116" fill={`url(#grid-${hue})`} />
+          {getCategoryMotif(category)}
+        </svg>
+      )}
 
       {/* Measured contrast scrim */}
-      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-950/15 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-slate-950/15 to-transparent" />
 
       {/* Center play icon */}
       <div className="relative z-10 w-11 h-11 rounded-full bg-white/95 text-slate-900 flex items-center justify-center shadow-sm transition-transform duration-150 group-hover:scale-105">

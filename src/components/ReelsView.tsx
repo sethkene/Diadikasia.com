@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -13,6 +13,8 @@ import {
   Plus,
   RotateCcw,
   Share2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
   PracticeMilestone,
@@ -57,6 +59,7 @@ interface ReelsViewProps {
   onOpenProfile: (author: string) => void;
   onOpenNewPost: () => void;
   onTryProcedure: (videoId: number, fromPostId: number) => void;
+  isScreenActive?: boolean;
   onRecordView: (postId: number) => void;
   onRecordDwell: (post: ReelPost, dwellMs: number) => void;
   onResetPreferences: () => void;
@@ -92,16 +95,34 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   onOpenProfile,
   onOpenNewPost,
   onTryProcedure,
+  isScreenActive = true,
   onRecordView,
   onRecordDwell,
   onResetPreferences,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const videoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
+  const ratiosRef = useRef<Map<number, number>>(new Map());
+  const programmaticPauseIdsRef = useRef<Set<number>>(new Set());
+  const userPausedPostIdsRef = useRef<Set<number>>(new Set());
+  const prevActivePostIdRef = useRef<number | null>(null);
   const activeEntryRef = useRef<{ post: ReelPost; startedAt: number } | null>(
     null,
   );
   const viewedInSessionRef = useRef<Set<number>>(new Set());
   const shownMilestonesRef = useRef<Set<number>>(new Set());
+
+  const [activePostId, setActivePostId] = useState<number | null>(
+    () => posts[0]?.id ?? null,
+  );
+  const [isContainerVisible, setIsContainerVisible] = useState(true);
+  const [isPageVisible, setIsPageVisible] = useState(
+    () => (typeof document !== 'undefined' ? !document.hidden : true),
+  );
+  const [isMuted, setIsMuted] = useState(true);
+  const [autoplayBlockedId, setAutoplayBlockedId] = useState<number | null>(
+    null,
+  );
 
   const [floatingMilestone, setFloatingMilestone] = useState<{
     postId: number;
@@ -130,6 +151,83 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   onRecordViewRef.current = onRecordView;
   const onRecordDwellRef = useRef(onRecordDwell);
   onRecordDwellRef.current = onRecordDwell;
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+
+  const effectiveActivePostId =
+    activePostId !== null && posts.some((p) => p.id === activePostId)
+      ? activePostId
+      : posts[0]?.id ?? null;
+
+  const shouldPlay = Boolean(
+    isScreenActive &&
+      isContainerVisible &&
+      isPageVisible &&
+      effectiveActivePostId !== null,
+  );
+  const shouldPlayRef = useRef(shouldPlay);
+  shouldPlayRef.current = shouldPlay;
+  const effectiveActivePostIdRef = useRef(effectiveActivePostId);
+  effectiveActivePostIdRef.current = effectiveActivePostId;
+
+  const attemptPlay = useCallback((postId: number, el: HTMLVideoElement) => {
+    if (
+      !shouldPlayRef.current ||
+      effectiveActivePostIdRef.current !== postId ||
+      userPausedPostIdsRef.current.has(postId)
+    ) {
+      return;
+    }
+
+    el.muted = isMutedRef.current;
+    el.defaultMuted = isMutedRef.current;
+
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setAutoplayBlockedId((prev) => (prev === postId ? null : prev));
+          })
+          .catch((err: unknown) => {
+            const errName =
+              typeof err === 'object' &&
+              err !== null &&
+              'name' in err &&
+              typeof (err as { name?: unknown }).name === 'string'
+                ? (err as { name: string }).name
+                : '';
+
+            if (errName === 'AbortError') {
+              return;
+            }
+
+            if (errName === 'NotAllowedError' && !el.muted) {
+              el.muted = true;
+              el.defaultMuted = true;
+              isMutedRef.current = true;
+              setIsMuted(true);
+              el.play()
+                .then(() => {
+                  setAutoplayBlockedId((prev) =>
+                    prev === postId ? null : prev,
+                  );
+                })
+                .catch(() => {
+                  setAutoplayBlockedId(postId);
+                });
+              return;
+            }
+
+            if (errName === 'NotAllowedError') {
+              setAutoplayBlockedId(postId);
+            }
+          });
+      }
+    } catch {
+      setAutoplayBlockedId(postId);
+    }
+  }, []);
 
   // Auto-dismiss ephemeral practice score pop-up without blocking playback
   useEffect(() => {
@@ -149,9 +247,84 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     return () => window.clearTimeout(t);
   }, [heartBurst]);
 
+  // Pause immediately when page/app goes to background (Android browser & Capacitor WebView)
+  useEffect(() => {
+    const syncVisibility = () => {
+      setIsPageVisible(!document.hidden);
+    };
+    const handlePageHide = () => {
+      setIsPageVisible(false);
+    };
+    const handlePageShow = () => {
+      setIsPageVisible(!document.hidden);
+    };
+
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  // Pause if user scrolls the Reels player out of the browser viewport
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') {
+      setIsContainerVisible(true);
+      return;
+    }
+
+    const viewportObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setIsContainerVisible(
+          entry.isIntersecting && entry.intersectionRatio >= 0.2,
+        );
+      },
+      { threshold: [0, 0.2, 0.5] },
+    );
+
+    viewportObserver.observe(root);
+    return () => viewportObserver.disconnect();
+  }, [posts.length, feedTab]);
+
+  // Reset scroll & active selection cleanly when switching between For You / Friends
+  useEffect(() => {
+    ratiosRef.current.clear();
+    userPausedPostIdsRef.current.clear();
+    setAutoplayBlockedId(null);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    setActivePostId(postsRef.current[0]?.id ?? null);
+  }, [feedTab]);
+
+  // Pause all video elements on unmount
+  useEffect(() => {
+    const map = videoRefs.current;
+    return () => {
+      map.forEach((el) => {
+        try {
+          el.pause();
+        } catch {
+          // ignore
+        }
+      });
+      map.clear();
+    };
+  }, []);
+
+  // Track which Reel card is active inside the snap-scroll viewport
   useEffect(() => {
     const root = scrollRef.current;
     if (!root) return;
+
+    ratiosRef.current.clear();
 
     const flushActive = () => {
       const current = activeEntryRef.current;
@@ -187,39 +360,143 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
       }
     };
 
+    const activatePost = (postId: number) => {
+      const post = postsRef.current.find((p) => p.id === postId);
+      if (!post) return;
+
+      setActivePostId((prev) => (prev === post.id ? prev : post.id));
+
+      if (activeEntryRef.current?.post.id !== post.id) {
+        flushActive();
+        activeEntryRef.current = { post, startedAt: Date.now() };
+        if (!viewedInSessionRef.current.has(post.id)) {
+          viewedInSessionRef.current.add(post.id);
+          onRecordViewRef.current(post.id);
+        }
+        maybeShowMilestoneForPost(post);
+      }
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
-            const postId = Number(
-              (entry.target as HTMLElement).dataset.postId,
-            );
-            const post = postsRef.current.find((p) => p.id === postId);
-            if (!post) continue;
+          const postId = Number((entry.target as HTMLElement).dataset.postId);
+          if (!Number.isFinite(postId)) continue;
+          ratiosRef.current.set(
+            postId,
+            entry.isIntersecting ? entry.intersectionRatio : 0,
+          );
+        }
 
-            if (activeEntryRef.current?.post.id !== post.id) {
-              flushActive();
-              activeEntryRef.current = { post, startedAt: Date.now() };
-              if (!viewedInSessionRef.current.has(post.id)) {
-                viewedInSessionRef.current.add(post.id);
-                onRecordViewRef.current(post.id);
-              }
-              maybeShowMilestoneForPost(post);
-            }
+        let bestId: number | null = null;
+        let bestRatio = 0.54;
+        ratiosRef.current.forEach((ratio, id) => {
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestId = id;
           }
+        });
+
+        if (bestId !== null) {
+          activatePost(bestId);
         }
       },
-      { root, threshold: [0.65] },
+      { root, threshold: [0.25, 0.55, 0.75] },
     );
 
     const cards = root.querySelectorAll('[data-post-id]');
     cards.forEach((el) => observer.observe(el));
 
+    // Scroll fallback for Android snap-scroll settling
+    let rafId: number | null = null;
+    const handleScrollSync = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const rootRect = root.getBoundingClientRect();
+        if (rootRect.height <= 0) return;
+        const centerY = rootRect.top + rootRect.height / 2;
+        let closestId: number | null = null;
+        let closestDist = Infinity;
+
+        root.querySelectorAll('[data-post-id]').forEach((node) => {
+          const el = node as HTMLElement;
+          const rect = el.getBoundingClientRect();
+          const cardCenter = rect.top + rect.height / 2;
+          const dist = Math.abs(cardCenter - centerY);
+          const id = Number(el.dataset.postId);
+          if (Number.isFinite(id) && dist < closestDist) {
+            closestDist = dist;
+            closestId = id;
+          }
+        });
+
+        if (closestId !== null && closestDist < rootRect.height * 0.45) {
+          activatePost(closestId);
+        }
+      });
+    };
+
+    root.addEventListener('scroll', handleScrollSync, { passive: true });
+
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      root.removeEventListener('scroll', handleScrollSync);
       flushActive();
       observer.disconnect();
     };
   }, [posts, feedTab]);
+
+  // Enforce single active video playback & immediate pause of inactive/off-screen videos
+  useEffect(() => {
+    if (prevActivePostIdRef.current !== effectiveActivePostId) {
+      if (prevActivePostIdRef.current !== null) {
+        userPausedPostIdsRef.current.delete(prevActivePostIdRef.current);
+      }
+      setAutoplayBlockedId(null);
+      prevActivePostIdRef.current = effectiveActivePostId;
+    }
+
+    videoRefs.current.forEach((el, postId) => {
+      if (!shouldPlay || postId !== effectiveActivePostId) {
+        if (!el.paused) {
+          programmaticPauseIdsRef.current.add(postId);
+          try {
+            el.pause();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      el.muted = isMuted;
+      el.defaultMuted = isMuted;
+      if (!userPausedPostIdsRef.current.has(postId) && el.paused) {
+        attemptPlay(postId, el);
+      }
+    });
+  }, [effectiveActivePostId, shouldPlay, isMuted, posts, attemptPlay]);
+
+  const toggleMute = (e: React.MouseEvent, postId: number) => {
+    e.stopPropagation();
+    const nextMuted = !isMuted;
+    isMutedRef.current = nextMuted;
+    setIsMuted(nextMuted);
+
+    const activeEl = videoRefs.current.get(postId);
+    if (activeEl) {
+      activeEl.muted = nextMuted;
+      activeEl.defaultMuted = nextMuted;
+      if (!nextMuted && activeEl.volume === 0) {
+        activeEl.volume = 1;
+      }
+      if (activeEl.paused && shouldPlay && effectiveActivePostId === postId) {
+        userPausedPostIdsRef.current.delete(postId);
+        attemptPlay(postId, activeEl);
+      }
+    }
+  };
 
   const handleDoubleTapLike = (
     e: React.MouseEvent<HTMLElement>,
@@ -368,64 +645,162 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
             ref={scrollRef}
             className="h-[calc(100dvh-250px)] min-h-[440px] max-h-[680px] overflow-y-auto snap-y snap-mandatory rounded-2xl bg-slate-950 no-scrollbar"
           >
-            {posts.map((post) => {
-              const liked = likedIds.has(`p${post.id}`);
-              const linkedVideo = post.vid
-                ? videos.find((v) => v.id === post.vid)
-                : undefined;
-              const reason = reasonsByPostId[post.id];
-              const showMilestone =
-                shareEnabled &&
-                floatingMilestone &&
-                floatingMilestone.postId === post.id;
+            {(() => {
+              const activeIdx = posts.findIndex(
+                (p) => p.id === effectiveActivePostId,
+              );
+              return posts.map((post, idx) => {
+                const liked = likedIds.has(`p${post.id}`);
+                const linkedVideo = post.vid
+                  ? videos.find((v) => v.id === post.vid)
+                  : undefined;
+                const reason = reasonsByPostId[post.id];
+                const showMilestone =
+                  shareEnabled &&
+                  floatingMilestone &&
+                  floatingMilestone.postId === post.id;
+                const isActive = post.id === effectiveActivePostId;
+                const isVideo =
+                  Boolean(post.url) &&
+                  !failedMediaIds.has(post.id) &&
+                  !post.isImage;
+                const preloadMode: 'auto' | 'metadata' | 'none' = isActive
+                  ? 'auto'
+                  : activeIdx >= 0 && Math.abs(idx - activeIdx) <= 1
+                  ? 'metadata'
+                  : 'none';
 
-              return (
-                <section
-                  key={post.id}
-                  data-post-id={post.id}
-                  onDoubleClick={(e) => handleDoubleTapLike(e, post.id)}
-                  className="relative h-full w-full snap-start overflow-hidden text-white flex flex-col justify-end select-none"
-                  style={{ background: getProcedureGradient(post.hue || 215) }}
-                >
-                  {post.url &&
-                    !failedMediaIds.has(post.id) &&
-                    (post.isImage ? (
-                      <img
-                        src={post.url}
-                        alt={post.caption || 'Community post'}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedMediaIds((prev) =>
-                            new Set(prev).add(post.id),
-                          )
-                        }
-                        className="absolute inset-0 w-full h-full object-cover"
-                      />
-                    ) : (
-                      <video
-                        src={post.url}
-                        controls
-                        playsInline
-                        onError={() =>
-                          setFailedMediaIds((prev) =>
-                            new Set(prev).add(post.id),
-                          )
-                        }
-                        className="absolute inset-0 w-full h-full object-cover"
-                      />
-                    ))}
+                return (
+                  <section
+                    key={post.id}
+                    data-post-id={post.id}
+                    onDoubleClick={(e) => handleDoubleTapLike(e, post.id)}
+                    className="relative h-full w-full snap-start overflow-hidden text-white flex flex-col justify-end select-none"
+                    style={{ background: getProcedureGradient(post.hue || 215) }}
+                  >
+                    {post.url &&
+                      !failedMediaIds.has(post.id) &&
+                      (post.isImage ? (
+                        <img
+                          src={post.url}
+                          alt={post.caption || 'Community post'}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedMediaIds((prev) =>
+                              new Set(prev).add(post.id),
+                            )
+                          }
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ) : (
+                        <video
+                          ref={(el) => {
+                            if (el) {
+                              videoRefs.current.set(post.id, el);
+                            } else {
+                              videoRefs.current.delete(post.id);
+                            }
+                          }}
+                          src={post.url}
+                          controls
+                          playsInline
+                          loop
+                          muted={isMuted}
+                          preload={preloadMode}
+                          onCanPlay={(e) => {
+                            if (
+                              isActive &&
+                              shouldPlay &&
+                              !userPausedPostIdsRef.current.has(post.id) &&
+                              e.currentTarget.paused
+                            ) {
+                              attemptPlay(post.id, e.currentTarget);
+                            }
+                          }}
+                          onPlay={(e) => {
+                            if (!shouldPlay || !isActive) {
+                              programmaticPauseIdsRef.current.add(post.id);
+                              e.currentTarget.pause();
+                              return;
+                            }
+                            userPausedPostIdsRef.current.delete(post.id);
+                            setAutoplayBlockedId((prev) =>
+                              prev === post.id ? null : prev,
+                            );
+                          }}
+                          onPause={() => {
+                            if (programmaticPauseIdsRef.current.has(post.id)) {
+                              programmaticPauseIdsRef.current.delete(post.id);
+                              return;
+                            }
+                            if (shouldPlay && isActive) {
+                              userPausedPostIdsRef.current.add(post.id);
+                            }
+                          }}
+                          onVolumeChange={(e) => {
+                            if (!isActive) return;
+                            const nextMuted =
+                              e.currentTarget.muted ||
+                              e.currentTarget.volume === 0;
+                            if (nextMuted !== isMutedRef.current) {
+                              isMutedRef.current = nextMuted;
+                              setIsMuted(nextMuted);
+                            }
+                          }}
+                          onError={() =>
+                            setFailedMediaIds((prev) =>
+                              new Set(prev).add(post.id),
+                            )
+                          }
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ))}
 
-                  {(!post.url || failedMediaIds.has(post.id)) && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-16 h-16 rounded-full bg-white/15 backdrop-blur-xs flex items-center justify-center">
-                        {post.kind === 'photo' ? (
-                          <ImageIcon className="w-7 h-7 text-white/90" />
+                    {isVideo && (
+                      <button
+                        type="button"
+                        onClick={(e) => toggleMute(e, post.id)}
+                        aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                        title={isMuted ? 'Tap to unmute' : 'Mute audio'}
+                        className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-xs text-white flex items-center justify-center transition-colors"
+                      >
+                        {isMuted ? (
+                          <VolumeX className="w-4 h-4" />
                         ) : (
-                          <Play className="w-7 h-7 text-white/90 ml-0.5 fill-current" />
+                          <Volume2 className="w-4 h-4" />
                         )}
+                      </button>
+                    )}
+
+                    {isVideo && isActive && autoplayBlockedId === post.id && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          userPausedPostIdsRef.current.delete(post.id);
+                          const el = videoRefs.current.get(post.id);
+                          if (el) attemptPlay(post.id, el);
+                        }}
+                        aria-label="Play Reel"
+                        className="absolute inset-0 z-[15] flex items-center justify-center bg-black/20"
+                      >
+                        <span className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-xs flex items-center justify-center text-white">
+                          <Play className="w-7 h-7 ml-0.5 fill-current" />
+                        </span>
+                      </button>
+                    )}
+
+                    {(!post.url || failedMediaIds.has(post.id)) && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-16 h-16 rounded-full bg-white/15 backdrop-blur-xs flex items-center justify-center">
+                          {post.kind === 'photo' ? (
+                            <ImageIcon className="w-7 h-7 text-white/90" />
+                          ) : (
+                            <Play className="w-7 h-7 text-white/90 ml-0.5 fill-current" />
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
                   {/* Double-tap heart pop-up */}
                   {heartBurst && heartBurst.postId === post.id && (
@@ -641,8 +1016,9 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     </button>
                   </div>
                 </section>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         )}
         {hasMore && onLoadMore && (

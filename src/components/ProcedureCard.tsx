@@ -33,6 +33,9 @@ export const ProcedureCard: React.FC<ProcedureCardProps> = ({
           hue={video.hue}
           category={video.category}
           duration={video.duration}
+          thumbnailUrl={video.thumbnailUrl}
+          videoUrl={video.videoUrl}
+          title={video.title}
         />
       </button>
       <div className="p-4">

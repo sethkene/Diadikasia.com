@@ -13,7 +13,15 @@ import type {
   SubmissionItem,
   SubmissionStatus,
 } from '../types';
-import { promoteSubmissionVideoToPublicStorage } from './procedures';
+import {
+  SUBMISSION_THUMBNAIL_BUCKET,
+  isMissingThumbnailColumnError,
+  promoteSubmissionThumbnailToPublicStorage,
+  promoteSubmissionVideoToPublicStorage,
+  resolvePublicProcedureVideoUrl,
+  uploadAndAttachProcedureThumbnail,
+} from './procedures';
+import { extractVideoThumbnail } from '../utils/videoThumbnail';
 
 export { fetchPublishedProcedures } from './procedures';
 
@@ -222,12 +230,21 @@ interface VideoSubmissionRow {
   region: Region;
   duration: string;
   storage_path: string;
+  thumbnail_path?: string | null;
   external_video_url: string | null;
   steps: unknown;
   checklist: unknown;
   reviewer_note: string;
   status: SubmissionStatus;
 }
+
+const SUBMISSION_SELECT_COLUMNS_BASE =
+  'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, external_video_url, steps, checklist, reviewer_note, status' as const;
+
+const SUBMISSION_SELECT_COLUMNS_WITH_THUMB =
+  'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, thumbnail_path, external_video_url, steps, checklist, reviewer_note, status' as const;
+
+let submissionThumbnailColumnSupported: boolean | null = null;
 
 export const SUBMISSION_VIDEO_BUCKET = 'procedure-submissions';
 export const MAX_SUBMISSION_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB (matches bucket limit)
@@ -369,6 +386,21 @@ async function resolveSubmissionVideoUrl(
   }
 }
 
+async function resolveSubmissionThumbnailUrl(
+  thumbnailPath: string | null | undefined,
+): Promise<string> {
+  const clean = typeof thumbnailPath === 'string' ? thumbnailPath.trim() : '';
+  if (!clean || !supabase) return '';
+  try {
+    const { data } = await supabase.storage
+      .from(SUBMISSION_THUMBNAIL_BUCKET)
+      .createSignedUrl(clean, 3600);
+    return data?.signedUrl || '';
+  } catch {
+    return '';
+  }
+}
+
 export async function fetchVideoSubmissions(): Promise<{
   submissions: SubmissionItem[];
   error?: string;
@@ -377,18 +409,37 @@ export async function fetchVideoSubmissions(): Promise<{
     return { submissions: [] };
   }
 
-  const { data, error } = await supabase
-    .from('video_submissions')
-    .select(
-      'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, external_video_url, steps, checklist, reviewer_note, status',
-    )
-    .order('created_at', { ascending: false });
+  const primaryRes =
+    submissionThumbnailColumnSupported === false
+      ? await supabase
+          .from('video_submissions')
+          .select(SUBMISSION_SELECT_COLUMNS_BASE)
+          .order('created_at', { ascending: false })
+      : await supabase
+          .from('video_submissions')
+          .select(SUBMISSION_SELECT_COLUMNS_WITH_THUMB)
+          .order('created_at', { ascending: false });
+
+  let rawRows: unknown[] = (primaryRes.data as unknown[] | null) || [];
+  let error = primaryRes.error;
+
+  if (error && isMissingThumbnailColumnError(error)) {
+    submissionThumbnailColumnSupported = false;
+    const retry = await supabase
+      .from('video_submissions')
+      .select(SUBMISSION_SELECT_COLUMNS_BASE)
+      .order('created_at', { ascending: false });
+    rawRows = (retry.data as unknown[] | null) || [];
+    error = retry.error;
+  } else if (!error && submissionThumbnailColumnSupported !== false) {
+    submissionThumbnailColumnSupported = true;
+  }
 
   if (error) {
     return { submissions: [], error: error.message };
   }
 
-  const rows = (data || []) as VideoSubmissionRow[];
+  const rows = rawRows as VideoSubmissionRow[];
   const submissions = await Promise.all(
     rows.map(async (row): Promise<SubmissionItem> => {
       const steps = Array.isArray(row.steps)
@@ -396,10 +447,10 @@ export async function fetchVideoSubmissions(): Promise<{
         : [];
       const rawChecks = Array.isArray(row.checklist) ? row.checklist : [];
       const checks = [0, 1, 2, 3, 4].map((idx) => Boolean(rawChecks[idx]));
-      const url = await resolveSubmissionVideoUrl(
-        row.storage_path,
-        row.external_video_url,
-      );
+      const [url, thumbnailUrl] = await Promise.all([
+        resolveSubmissionVideoUrl(row.storage_path, row.external_video_url),
+        resolveSubmissionThumbnailUrl(row.thumbnail_path),
+      ]);
 
       return {
         id: row.id,
@@ -412,6 +463,8 @@ export async function fetchVideoSubmissions(): Promise<{
         region: row.region,
         duration: row.duration || 'New',
         url,
+        thumbnailPath: row.thumbnail_path?.trim() || undefined,
+        thumbnailUrl: thumbnailUrl || undefined,
         steps,
         checks,
         note: row.reviewer_note || '',
@@ -462,6 +515,24 @@ export async function submitVideoForReviewToSupabase(params: {
   }
 
   let storagePath = (existingStoragePath || '').trim();
+  let thumbnailPath = '';
+  let resolvedDuration = 'New';
+
+  let extractedFrame: Awaited<ReturnType<typeof extractVideoThumbnail>> = null;
+  if (file) {
+    try {
+      extractedFrame = await extractVideoThumbnail(file, {
+        maxWidth: 640,
+        quality: 0.82,
+        fileNameBase: form.title.trim() || 'procedure',
+      });
+      if (extractedFrame?.durationText && extractedFrame.durationText !== 'New') {
+        resolvedDuration = extractedFrame.durationText;
+      }
+    } catch {
+      extractedFrame = null;
+    }
+  }
 
   if (!storagePath) {
     if (!file) {
@@ -506,44 +577,82 @@ export async function submitVideoForReviewToSupabase(params: {
     }
   }
 
+  if (extractedFrame) {
+    try {
+      const thumbPathCandidate = `${effectiveUserId}/${Date.now()}-thumb.jpg`;
+      const { error: thumbUploadErr } = await supabase.storage
+        .from(SUBMISSION_THUMBNAIL_BUCKET)
+        .upload(thumbPathCandidate, extractedFrame.file, {
+          upsert: false,
+          contentType: extractedFrame.mimeType,
+        });
+      if (!thumbUploadErr) {
+        thumbnailPath = thumbPathCandidate;
+      }
+    } catch {
+      // Non-blocking: reviewer approval / backfill can generate the thumbnail later.
+    }
+  }
+
   const cleanedSteps = form.steps.map((s) => s.trim()).filter(Boolean);
 
   let inserted: VideoSubmissionRow | null = null;
   try {
-    const { data, error } = await supabase
-      .from('video_submissions')
-      .insert({
-        submitted_by: effectiveUserId,
-        submitted_by_email: effectiveEmail.trim().toLowerCase(),
-        discipline: form.discipline,
-        category: form.category,
-        title: form.title.trim(),
-        instructor_display: form.by.trim(),
-        organization: form.org.trim(),
-        region: form.region,
-        duration: 'New',
-        storage_path: storagePath,
-        steps: cleanedSteps,
-        owns_rights: form.ownsRights,
-        patient_consent: form.patientConsent,
-        status: 'pending',
-      })
-      .select(
-        'id, submitted_by_email, discipline, category, title, instructor_display, organization, region, duration, storage_path, external_video_url, steps, checklist, reviewer_note, status',
-      )
-      .single();
+    const baseInsert = {
+      submitted_by: effectiveUserId,
+      submitted_by_email: effectiveEmail.trim().toLowerCase(),
+      discipline: form.discipline,
+      category: form.category,
+      title: form.title.trim(),
+      instructor_display: form.by.trim(),
+      organization: form.org.trim(),
+      region: form.region,
+      duration: resolvedDuration,
+      storage_path: storagePath,
+      steps: cleanedSteps,
+      owns_rights: form.ownsRights,
+      patient_consent: form.patientConsent,
+      status: 'pending' as const,
+    };
 
-    if (error || !data) {
+    let res =
+      submissionThumbnailColumnSupported === false
+        ? await supabase
+            .from('video_submissions')
+            .insert(baseInsert)
+            .select(SUBMISSION_SELECT_COLUMNS_BASE)
+            .single()
+        : await supabase
+            .from('video_submissions')
+            .insert({
+              ...baseInsert,
+              thumbnail_path: thumbnailPath,
+            })
+            .select(SUBMISSION_SELECT_COLUMNS_WITH_THUMB)
+            .single();
+
+    if (res.error && isMissingThumbnailColumnError(res.error)) {
+      submissionThumbnailColumnSupported = false;
+      res = await supabase
+        .from('video_submissions')
+        .insert(baseInsert)
+        .select(SUBMISSION_SELECT_COLUMNS_BASE)
+        .single();
+    } else if (!res.error) {
+      submissionThumbnailColumnSupported = true;
+    }
+
+    if (res.error || !res.data) {
       return {
         uploadedStoragePath: storagePath,
         error: formatSubmissionError(
-          error || 'Unable to submit video for review.',
+          res.error || 'Unable to submit video for review.',
           'database',
         ),
       };
     }
 
-    inserted = data as VideoSubmissionRow;
+    inserted = res.data as VideoSubmissionRow;
   } catch (err) {
     return {
       uploadedStoragePath: storagePath,
@@ -551,11 +660,10 @@ export async function submitVideoForReviewToSupabase(params: {
     };
   }
 
-  const resolvedUrl =
-    (await resolveSubmissionVideoUrl(
-      inserted.storage_path,
-      inserted.external_video_url,
-    )) || form.url;
+  const [resolvedUrl, resolvedThumbUrl] = await Promise.all([
+    resolveSubmissionVideoUrl(inserted.storage_path, inserted.external_video_url),
+    resolveSubmissionThumbnailUrl(inserted.thumbnail_path),
+  ]);
 
   return {
     submission: {
@@ -568,7 +676,9 @@ export async function submitVideoForReviewToSupabase(params: {
       organization: inserted.organization,
       region: inserted.region,
       duration: inserted.duration || 'New',
-      url: resolvedUrl,
+      url: resolvedUrl || form.url,
+      thumbnailPath: inserted.thumbnail_path?.trim() || undefined,
+      thumbnailUrl: resolvedThumbUrl || undefined,
       steps: cleanedSteps,
       checks: [false, false, false, false, false],
       note: '',
@@ -630,6 +740,7 @@ export async function reviewVideoSubmissionRpc(
     return { error: supabaseConfigError };
   }
 
+  let reviewerId = '';
   try {
     const { data: sessionData, error: sessionErr } =
       await supabase.auth.getSession();
@@ -641,13 +752,19 @@ export async function reviewVideoSubmissionRpc(
         error: 'Your session has expired. Please sign in again before reviewing.',
       };
     }
+    reviewerId = sessionData.session.user.id;
   } catch (err) {
     return { error: formatReviewError(err, 'auth') };
   }
 
+  let promotedStoragePath = '';
+  let promotedExternalUrl = '';
+  let existingSubmissionThumbPath = '';
+
   if (decision === 'ok') {
     type ReviewSubmissionLookup = {
       storage_path: string | null;
+      thumbnail_path?: string | null;
       external_video_url: string | null;
       status: SubmissionStatus;
       title: string;
@@ -659,18 +776,45 @@ export async function reviewVideoSubmissionRpc(
     let subRow: ReviewSubmissionLookup | null = null;
 
     try {
-      const { data, error: subErr } = await supabase
-        .from('video_submissions')
-        .select(
-          'storage_path, external_video_url, status, title, category, instructor_display, organization',
-        )
-        .eq('id', submissionId)
-        .maybeSingle();
+      const primaryLookup =
+        submissionThumbnailColumnSupported === false
+          ? await supabase
+              .from('video_submissions')
+              .select(
+                'storage_path, external_video_url, status, title, category, instructor_display, organization',
+              )
+              .eq('id', submissionId)
+              .maybeSingle()
+          : await supabase
+              .from('video_submissions')
+              .select(
+                'storage_path, thumbnail_path, external_video_url, status, title, category, instructor_display, organization',
+              )
+              .eq('id', submissionId)
+              .maybeSingle();
+
+      let rawSub: unknown = primaryLookup.data;
+      let subErr = primaryLookup.error;
+
+      if (subErr && isMissingThumbnailColumnError(subErr)) {
+        submissionThumbnailColumnSupported = false;
+        const retry = await supabase
+          .from('video_submissions')
+          .select(
+            'storage_path, external_video_url, status, title, category, instructor_display, organization',
+          )
+          .eq('id', submissionId)
+          .maybeSingle();
+        rawSub = retry.data;
+        subErr = retry.error;
+      } else if (!subErr && submissionThumbnailColumnSupported !== false) {
+        submissionThumbnailColumnSupported = true;
+      }
 
       if (subErr) {
         return { error: formatReviewError(subErr, 'lookup') };
       }
-      subRow = (data as ReviewSubmissionLookup | null) ?? null;
+      subRow = (rawSub as ReviewSubmissionLookup | null) ?? null;
     } catch (err) {
       return { error: formatReviewError(err, 'lookup') };
     }
@@ -694,22 +838,36 @@ export async function reviewVideoSubmissionRpc(
       };
     }
 
-    const storagePath =
+    promotedStoragePath =
       typeof subRow.storage_path === 'string' ? subRow.storage_path.trim() : '';
-    const externalUrl =
+    promotedExternalUrl =
       typeof subRow.external_video_url === 'string'
         ? subRow.external_video_url.trim()
         : '';
+    existingSubmissionThumbPath =
+      typeof subRow.thumbnail_path === 'string'
+        ? subRow.thumbnail_path.trim()
+        : '';
 
-    if (!storagePath && !externalUrl) {
+    if (!promotedStoragePath && !promotedExternalUrl) {
       return { error: 'Submission has no uploaded video file to publish.' };
     }
 
-    if (storagePath) {
+    if (promotedStoragePath) {
       const { error: promoteErr } =
-        await promoteSubmissionVideoToPublicStorage(storagePath);
+        await promoteSubmissionVideoToPublicStorage(promotedStoragePath);
       if (promoteErr) {
         return { error: promoteErr };
+      }
+    }
+
+    if (existingSubmissionThumbPath) {
+      const { error: thumbPromoteErr } =
+        await promoteSubmissionThumbnailToPublicStorage(
+          existingSubmissionThumbPath,
+        );
+      if (thumbPromoteErr) {
+        existingSubmissionThumbPath = '';
       }
     }
   }
@@ -726,7 +884,27 @@ export async function reviewVideoSubmissionRpc(
       return { error: formatReviewError(error, 'rpc') };
     }
 
-    return { procedureId: typeof data === 'number' ? data : null };
+    const procedureId = typeof data === 'number' ? data : null;
+
+    if (decision === 'ok' && procedureId && !existingSubmissionThumbPath && reviewerId) {
+      const publicVideoUrl = resolvePublicProcedureVideoUrl(
+        promotedStoragePath,
+        promotedExternalUrl,
+      );
+      if (publicVideoUrl) {
+        try {
+          await uploadAndAttachProcedureThumbnail({
+            procedureId,
+            userId: reviewerId,
+            source: publicVideoUrl,
+          });
+        } catch {
+          // Non-fatal: client fallback & background backfill handle thumbnail generation.
+        }
+      }
+    }
+
+    return { procedureId };
   } catch (err) {
     return { error: formatReviewError(err, 'rpc') };
   }

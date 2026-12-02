@@ -11,6 +11,12 @@ import type {
   RegionFilter,
 } from '../types';
 
+import { extractVideoThumbnail } from '../utils/videoThumbnail';
+
+export const PROCEDURE_VIDEO_BUCKET = 'procedures-public';
+export const SUBMISSION_THUMBNAIL_BUCKET = 'procedure-submission-thumbnails';
+export const PROCEDURE_THUMBNAIL_BUCKET = 'procedure-thumbnails';
+
 export interface ProcedureFilterParams {
   discipline?: Discipline;
   region?: RegionFilter;
@@ -20,6 +26,7 @@ export interface ProcedureFilterParams {
 
 interface ProcedureRow {
   id: number;
+  author_id?: string | null;
   discipline: Discipline;
   category: string;
   title: string;
@@ -31,13 +38,81 @@ interface ProcedureRow {
   hue: number;
   storage_path: string | null;
   external_video_url: string | null;
+  thumbnail_path?: string | null;
   views_count: number;
   likes_count: number;
   created_at: string;
 }
 
-const PROCEDURE_SELECT_COLUMNS =
-  'id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, views_count, likes_count, created_at';
+const PROCEDURE_SELECT_COLUMNS_BASE =
+  'id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, views_count, likes_count, created_at' as const;
+
+const PROCEDURE_SELECT_COLUMNS_WITH_THUMB =
+  'id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, thumbnail_path, views_count, likes_count, created_at' as const;
+
+let procedureThumbnailColumnSupported: boolean | null = null;
+
+export function isMissingThumbnailColumnError(rawError: unknown): boolean {
+  const code =
+    typeof rawError === 'object' &&
+    rawError !== null &&
+    'code' in rawError &&
+    typeof (rawError as { code?: unknown }).code === 'string'
+      ? (rawError as { code: string }).code
+      : '';
+  const msg =
+    typeof rawError === 'object' &&
+    rawError !== null &&
+    'message' in rawError &&
+    typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message.toLowerCase()
+      : '';
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    (msg.includes('thumbnail_path') &&
+      (msg.includes('does not exist') ||
+        msg.includes('could not find') ||
+        msg.includes('schema cache')))
+  );
+}
+
+export function resolvePublicProcedureVideoUrl(
+  storagePath: string | null | undefined,
+  externalUrl: string | null | undefined,
+): string | undefined {
+  let videoUrl = externalUrl || undefined;
+  if (!videoUrl && storagePath && supabase) {
+    if (
+      storagePath.startsWith('http://') ||
+      storagePath.startsWith('https://')
+    ) {
+      videoUrl = storagePath;
+    } else {
+      const { data: pub } = supabase.storage
+        .from(PROCEDURE_VIDEO_BUCKET)
+        .getPublicUrl(storagePath);
+      if (pub?.publicUrl) {
+        videoUrl = pub.publicUrl;
+      }
+    }
+  }
+  return videoUrl;
+}
+
+export function resolvePublicProcedureThumbnailUrl(
+  thumbnailPath: string | null | undefined,
+): string | undefined {
+  const clean = typeof thumbnailPath === 'string' ? thumbnailPath.trim() : '';
+  if (!clean || !supabase) return undefined;
+  if (clean.startsWith('http://') || clean.startsWith('https://')) {
+    return clean;
+  }
+  const { data: pub } = supabase.storage
+    .from(PROCEDURE_THUMBNAIL_BUCKET)
+    .getPublicUrl(clean);
+  return pub?.publicUrl || undefined;
+}
 
 function formatRelativeCommentTime(iso: string | null | undefined): string {
   if (!iso) return 'now';
@@ -56,22 +131,15 @@ function formatRelativeCommentTime(iso: string | null | undefined): string {
 }
 
 function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
-  let videoUrl = row.external_video_url || undefined;
-  if (!videoUrl && row.storage_path && supabase) {
-    if (
-      row.storage_path.startsWith('http://') ||
-      row.storage_path.startsWith('https://')
-    ) {
-      videoUrl = row.storage_path;
-    } else {
-      const { data: pub } = supabase.storage
-        .from('procedures-public')
-        .getPublicUrl(row.storage_path);
-      if (pub?.publicUrl) {
-        videoUrl = pub.publicUrl;
-      }
-    }
-  }
+  const videoUrl = resolvePublicProcedureVideoUrl(
+    row.storage_path,
+    row.external_video_url,
+  );
+  const thumbnailPath =
+    typeof row.thumbnail_path === 'string' && row.thumbnail_path.trim()
+      ? row.thumbnail_path.trim()
+      : undefined;
+  const thumbnailUrl = resolvePublicProcedureThumbnailUrl(thumbnailPath);
 
   const createdMs = new Date(row.created_at).getTime();
   const daysAgo = Number.isNaN(createdMs)
@@ -80,6 +148,7 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
 
   return {
     id: row.id,
+    authorId: row.author_id || undefined,
     discipline: row.discipline,
     category: row.category,
     title: row.title,
@@ -92,6 +161,9 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
     views: row.views_count || 0,
     likes: row.likes_count || 0,
     daysAgo,
+    storagePath: row.storage_path || undefined,
+    thumbnailPath,
+    thumbnailUrl,
     videoUrl,
   };
 }
@@ -109,17 +181,44 @@ export async function fetchPublishedProcedures(): Promise<{
     return { procedures: [], error: supabaseConfigError };
   }
 
-  const { data, error } = await supabase
-    .from('procedures')
-    .select(PROCEDURE_SELECT_COLUMNS)
-    .order('id', { ascending: true });
+  const res =
+    procedureThumbnailColumnSupported === false
+      ? await supabase
+          .from('procedures')
+          .select(PROCEDURE_SELECT_COLUMNS_BASE)
+          .order('id', { ascending: true })
+      : await supabase
+          .from('procedures')
+          .select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
+          .order('id', { ascending: true });
 
-  if (error) {
-    return { procedures: [], error: error.message };
+  if (res.error && isMissingThumbnailColumnError(res.error)) {
+    procedureThumbnailColumnSupported = false;
+    const retry = await supabase
+      .from('procedures')
+      .select(PROCEDURE_SELECT_COLUMNS_BASE)
+      .order('id', { ascending: true });
+    if (retry.error) {
+      return { procedures: [], error: retry.error.message };
+    }
+    return {
+      procedures: ((retry.data || []) as unknown as ProcedureRow[]).map(
+        mapProcedureRow,
+      ),
+    };
   }
 
+  if (res.error) {
+    return { procedures: [], error: res.error.message };
+  }
+
+  if (procedureThumbnailColumnSupported !== false) {
+    procedureThumbnailColumnSupported = true;
+  }
   return {
-    procedures: ((data || []) as ProcedureRow[]).map(mapProcedureRow),
+    procedures: ((res.data || []) as unknown as ProcedureRow[]).map(
+      mapProcedureRow,
+    ),
   };
 }
 
@@ -133,35 +232,61 @@ export async function queryPublishedProcedures(
     return { procedures: [], error: supabaseConfigError };
   }
 
-  let query = supabase.from('procedures').select(PROCEDURE_SELECT_COLUMNS);
+  const runQuery = async (withThumb: boolean) => {
+    let query = withThumb
+      ? supabase!.from('procedures').select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
+      : supabase!.from('procedures').select(PROCEDURE_SELECT_COLUMNS_BASE);
 
-  if (params.discipline) {
-    query = query.eq('discipline', params.discipline);
-  }
-  if (params.region && params.region !== 'All') {
-    query = query.eq('region', params.region);
-  }
-  if (params.category && params.category !== 'All') {
-    query = query.eq('category', params.category);
-  }
+    if (params.discipline) {
+      query = query.eq('discipline', params.discipline);
+    }
+    if (params.region && params.region !== 'All') {
+      query = query.eq('region', params.region);
+    }
+    if (params.category && params.category !== 'All') {
+      query = query.eq('category', params.category);
+    }
 
-  const cleanSearch = params.searchQuery
-    ? sanitizeSearchTerm(params.searchQuery)
-    : '';
-  if (cleanSearch) {
-    query = query.or(
-      `title.ilike.%${cleanSearch}%,instructor_display.ilike.%${cleanSearch}%,organization.ilike.%${cleanSearch}%`,
-    );
-  }
+    const cleanSearch = params.searchQuery
+      ? sanitizeSearchTerm(params.searchQuery)
+      : '';
+    if (cleanSearch) {
+      query = query.or(
+        `title.ilike.%${cleanSearch}%,instructor_display.ilike.%${cleanSearch}%,organization.ilike.%${cleanSearch}%`,
+      );
+    }
 
-  const { data, error } = await query.order('id', { ascending: true });
+    return query.order('id', { ascending: true });
+  };
+
+  const { data, error } = await runQuery(
+    procedureThumbnailColumnSupported !== false,
+  );
+
+  if (error && isMissingThumbnailColumnError(error)) {
+    procedureThumbnailColumnSupported = false;
+    const retry = await runQuery(false);
+    if (retry.error) {
+      return { procedures: [], error: retry.error.message };
+    }
+    return {
+      procedures: ((retry.data || []) as unknown as ProcedureRow[]).map(
+        mapProcedureRow,
+      ),
+    };
+  }
 
   if (error) {
     return { procedures: [], error: error.message };
   }
 
+  if (procedureThumbnailColumnSupported !== false) {
+    procedureThumbnailColumnSupported = true;
+  }
   return {
-    procedures: ((data || []) as ProcedureRow[]).map(mapProcedureRow),
+    procedures: ((data || []) as unknown as ProcedureRow[]).map(
+      mapProcedureRow,
+    ),
   };
 }
 
@@ -173,18 +298,47 @@ export async function fetchProcedureById(procedureId: number): Promise<{
     return { procedure: null, error: supabaseConfigError };
   }
 
-  const { data, error } = await supabase
-    .from('procedures')
-    .select(PROCEDURE_SELECT_COLUMNS)
-    .eq('id', procedureId)
-    .maybeSingle();
+  const res =
+    procedureThumbnailColumnSupported === false
+      ? await supabase
+          .from('procedures')
+          .select(PROCEDURE_SELECT_COLUMNS_BASE)
+          .eq('id', procedureId)
+          .maybeSingle()
+      : await supabase
+          .from('procedures')
+          .select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
+          .eq('id', procedureId)
+          .maybeSingle();
 
-  if (error) {
-    return { procedure: null, error: error.message };
+  if (res.error && isMissingThumbnailColumnError(res.error)) {
+    procedureThumbnailColumnSupported = false;
+    const retry = await supabase
+      .from('procedures')
+      .select(PROCEDURE_SELECT_COLUMNS_BASE)
+      .eq('id', procedureId)
+      .maybeSingle();
+    if (retry.error) {
+      return { procedure: null, error: retry.error.message };
+    }
+    return {
+      procedure: retry.data
+        ? mapProcedureRow(retry.data as unknown as ProcedureRow)
+        : null,
+    };
   }
 
+  if (res.error) {
+    return { procedure: null, error: res.error.message };
+  }
+
+  if (procedureThumbnailColumnSupported !== false) {
+    procedureThumbnailColumnSupported = true;
+  }
   return {
-    procedure: data ? mapProcedureRow(data as ProcedureRow) : null,
+    procedure: res.data
+      ? mapProcedureRow(res.data as unknown as ProcedureRow)
+      : null,
   };
 }
 
@@ -318,6 +472,160 @@ export async function promoteSubmissionVideoToPublicStorage(
     return {};
   } catch (err) {
     return { error: formatStoragePromotionError(err) };
+  }
+}
+
+export async function promoteSubmissionThumbnailToPublicStorage(
+  thumbnailPath: string,
+): Promise<{ error?: string }> {
+  const cleanPath = thumbnailPath.trim();
+  if (!cleanPath || !isSupabaseConfigured || !supabase) {
+    return {};
+  }
+
+  try {
+    const { error: copyErr } = await supabase.storage
+      .from(SUBMISSION_THUMBNAIL_BUCKET)
+      .copy(cleanPath, cleanPath, {
+        destinationBucket: PROCEDURE_THUMBNAIL_BUCKET,
+      });
+
+    if (!copyErr || isDuplicateStorageError(copyErr)) {
+      return {};
+    }
+
+    const { data: blob, error: downloadErr } = await supabase.storage
+      .from(SUBMISSION_THUMBNAIL_BUCKET)
+      .download(cleanPath);
+
+    if (downloadErr || !blob) {
+      return { error: downloadErr?.message || 'Unable to copy thumbnail.' };
+    }
+
+    const mimeType = cleanPath.toLowerCase().endsWith('.webp')
+      ? 'image/webp'
+      : 'image/jpeg';
+    const fileName = cleanPath.split('/').pop() || 'thumb.jpg';
+    const uploadBody =
+      blob.type.split(';')[0].trim().toLowerCase() === mimeType
+        ? blob
+        : new File([blob], fileName, { type: mimeType });
+
+    const { error: uploadErr } = await supabase.storage
+      .from(PROCEDURE_THUMBNAIL_BUCKET)
+      .upload(cleanPath, uploadBody, {
+        upsert: false,
+        contentType: mimeType,
+      });
+
+    if (uploadErr && !isDuplicateStorageError(uploadErr)) {
+      return { error: uploadErr.message };
+    }
+
+    return {};
+  } catch (err) {
+    return {
+      error:
+        err instanceof Error ? err.message : 'Unable to promote thumbnail.',
+    };
+  }
+}
+
+export async function uploadAndAttachProcedureThumbnail(params: {
+  procedureId: number;
+  userId: string;
+  source: File | string;
+}): Promise<{ thumbnailPath?: string; thumbnailUrl?: string; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !params.userId) {
+    return {};
+  }
+
+  const extracted = await extractVideoThumbnail(params.source, {
+    maxWidth: 640,
+    quality: 0.82,
+    fileNameBase: `proc-${params.procedureId}`,
+  });
+
+  if (!extracted) {
+    return { error: 'Unable to extract a video frame for this procedure.' };
+  }
+
+  const objectPath = `${params.userId}/proc-${params.procedureId}-${Date.now()}.jpg`;
+  const { error: uploadErr } = await supabase.storage
+    .from(PROCEDURE_THUMBNAIL_BUCKET)
+    .upload(objectPath, extracted.file, {
+      upsert: false,
+      contentType: extracted.mimeType,
+    });
+
+  if (uploadErr) {
+    return { error: uploadErr.message };
+  }
+
+  const { data: savedPath, error: rpcErr } = await supabase.rpc(
+    'set_procedure_thumbnail',
+    {
+      p_procedure_id: params.procedureId,
+      p_thumbnail_path: objectPath,
+    },
+  );
+
+  if (rpcErr) {
+    return { error: rpcErr.message };
+  }
+
+  const finalPath =
+    typeof savedPath === 'string' && savedPath.trim()
+      ? savedPath.trim()
+      : objectPath;
+
+  return {
+    thumbnailPath: finalPath,
+    thumbnailUrl: resolvePublicProcedureThumbnailUrl(finalPath),
+  };
+}
+
+const inFlightThumbnailBackfillIds = new Set<number>();
+
+export async function backfillMissingProcedureThumbnails(params: {
+  procedures: ProcedureVideo[];
+  userId: string;
+  canReviewAll: boolean;
+  onThumbnailReady: (
+    procedureId: number,
+    thumbnailPath: string,
+    thumbnailUrl: string,
+  ) => void;
+}): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !params.userId) return;
+
+  const candidates = params.procedures.filter(
+    (proc) =>
+      !proc.thumbnailUrl &&
+      Boolean(proc.videoUrl) &&
+      !inFlightThumbnailBackfillIds.has(proc.id) &&
+      (params.canReviewAll || proc.authorId === params.userId),
+  );
+
+  if (candidates.length === 0) return;
+
+  for (const proc of candidates) {
+    if (!proc.videoUrl) continue;
+    inFlightThumbnailBackfillIds.add(proc.id);
+    try {
+      const res = await uploadAndAttachProcedureThumbnail({
+        procedureId: proc.id,
+        userId: params.userId,
+        source: proc.videoUrl,
+      });
+      if (res.thumbnailPath && res.thumbnailUrl) {
+        params.onThumbnailReady(proc.id, res.thumbnailPath, res.thumbnailUrl);
+      }
+    } catch {
+      // Non-fatal: card still uses client-side frame fallback
+    } finally {
+      inFlightThumbnailBackfillIds.delete(proc.id);
+    }
   }
 }
 

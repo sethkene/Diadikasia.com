@@ -691,6 +691,7 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                 {video.videoUrl && failedVideoUrl !== video.videoUrl ? (
                   <video
                     src={video.videoUrl}
+                    poster={video.thumbnailUrl}
                     controls
                     playsInline
                     onError={() => setFailedVideoUrl(video.videoUrl || null)}

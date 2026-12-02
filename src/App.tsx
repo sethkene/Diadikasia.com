@@ -127,6 +127,7 @@ import {
 } from './services/reels';
 import {
   addProcedureCommentInSupabase,
+  backfillMissingProcedureThumbnails,
   fetchMyProcedureLikes,
   fetchMyProcedureProgress,
   fetchMySavedProcedureIds,
@@ -1828,6 +1829,51 @@ export default function App() {
   const canModeratePosts =
     isAdmin ||
     (user.role === 'sub_admin' && Boolean(user.permissions?.canModeratePosts));
+
+  // Quietly generate & persist real video-frame thumbnails for already-published
+  // procedures missing thumbnail_path when an authorized reviewer or author opens the app.
+  useEffect(() => {
+    if (
+      !isSupabaseConfigured ||
+      screen !== 'app' ||
+      !user.id ||
+      (!canReviewVideos && !canContribute)
+    ) {
+      return;
+    }
+
+    const needsBackfill = videos.some(
+      (v) =>
+        !v.thumbnailUrl &&
+        Boolean(v.videoUrl) &&
+        (canReviewVideos || v.authorId === user.id),
+    );
+    if (!needsBackfill) return;
+
+    let active = true;
+    void backfillMissingProcedureThumbnails({
+      procedures: videos,
+      userId: user.id,
+      canReviewAll: canReviewVideos,
+      onThumbnailReady: (procedureId, thumbnailPath, thumbnailUrl) => {
+        if (!active) return;
+        setVideos((prev) =>
+          prev.map((p) =>
+            p.id === procedureId ? { ...p, thumbnailPath, thumbnailUrl } : p,
+          ),
+        );
+        setLibraryVideos((prev) =>
+          prev.map((p) =>
+            p.id === procedureId ? { ...p, thumbnailPath, thumbnailUrl } : p,
+          ),
+        );
+      },
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [screen, user.id, canReviewVideos, canContribute, videos]);
 
   const localFilteredVideos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -4632,6 +4678,16 @@ export default function App() {
               setSheet({ kind: 'newpost' });
             }}
             onTryProcedure={handleTryProcedureFromReel}
+            isScreenActive={
+              screen === 'app' &&
+              activeTab === 'reels' &&
+              openVideoId === null &&
+              !contributeOpen &&
+              !reviewQueueOpen &&
+              !applyModalOpen &&
+              sheet?.kind !== 'newpost' &&
+              sheet?.kind !== 'profile'
+            }
             onRecordView={handleRecordReelView}
             onRecordDwell={handleRecordReelDwell}
             onResetPreferences={handleResetReelPreferences}
