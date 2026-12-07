@@ -268,6 +268,16 @@ export async function sendChatMessageInSupabase(
     return { error: 'Sent message could not be parsed.' };
   }
 
+  // Non-blocking Web Push dispatch via Edge Function (server validates sender,
+  // enforces admin privacy, deduplicates by messageId, and cleans expired endpoints).
+  void supabase.functions
+    .invoke('send-chat-push', {
+      body: { messageId: (data as ChatMessageRow).id },
+    })
+    .catch(() => {
+      // Push delivery is best-effort and must never block chat messaging
+    });
+
   return { message: mapped };
 }
 

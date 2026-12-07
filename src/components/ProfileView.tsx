@@ -28,6 +28,7 @@ import { getInitials } from '../utils/format';
 import { AdminFeedbackTab } from './AdminFeedbackTab';
 import { FeedbackCentreSection } from './FeedbackCentreSection';
 import { ProcedureCard } from './ProcedureCard';
+import { WebPushSettingsCard } from './WebPushSettingsCard';
 
 interface ProfileViewProps {
   user: UserProfile;
@@ -87,6 +88,7 @@ interface ProfileViewProps {
   onClearFeedbackHighlight?: () => void;
   requestedAdminTab?: AdminSection | null;
   onClearRequestedAdminTab?: () => void;
+  onToast?: (msg: string) => void;
 }
 
 const STATUS_LABELS: Record<SubmissionItem['status'], string> = {
@@ -157,6 +159,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onClearFeedbackHighlight,
   requestedAdminTab = null,
   onClearRequestedAdminTab,
+  onToast,
 }) => {
   const [adminTab, setAdminTab] = useState<AdminSection>('applications');
   const [declineNotes, setDeclineNotes] = useState<Record<number, string>>({});
@@ -422,6 +425,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {renderFeedbackCentre()}
 
+          <WebPushSettingsCard onToast={onToast} />
+
           {renderPracticePopupToggle()}
 
           <button
@@ -554,6 +559,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {renderFeedbackCentre()}
+
+          <WebPushSettingsCard onToast={onToast} />
 
           {renderPracticePopupToggle()}
 
