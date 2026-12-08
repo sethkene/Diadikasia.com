@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import {
   requestPasswordReset,
@@ -48,6 +49,8 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
   const [otpCode, setOtpCode] = useState('');
   const [signupOtpCode, setSignupOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -326,15 +329,30 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                 >
                   New password
                 </label>
-                <input
-                  id="reset-link-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
+                <div className="relative">
+                  <input
+                    id="reset-link-new-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showNewPassword}
+                    className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </>
             ) : (
               <>
@@ -377,14 +395,32 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     >
                       New password
                     </label>
-                    <input
-                      id="reset-new-password"
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                    />
+                    <div className="relative">
+                      <input
+                        id="reset-new-password"
+                        type={showNewPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((prev) => !prev)}
+                        aria-label={
+                          showNewPassword ? 'Hide password' : 'Show password'
+                        }
+                        aria-pressed={showNewPassword}
+                        className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                      >
+                        {showNewPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </>
                 )}
               </>
@@ -424,6 +460,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   setForgotMode(false);
                   setRecoveryLinkMode(false);
                   setOtpStep(false);
+                  setShowNewPassword(false);
                   setError('');
                   setInfoMsg('');
                 }}
@@ -467,6 +504,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   onChangeAuthMode('in');
                   setSignupOtpStep(false);
                   setSignupOtpCode('');
+                  setShowPassword(false);
                   setError('');
                   setInfoMsg('');
                 }}
@@ -484,6 +522,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   onChangeAuthMode('up');
                   setSignupOtpStep(false);
                   setSignupOtpCode('');
+                  setShowPassword(false);
                   setError('');
                   setInfoMsg('');
                 }}
@@ -566,17 +605,34 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   >
                     Password
                   </label>
-                  <input
-                    id="auth-password"
-                    type="password"
-                    autoComplete={
-                      authMode === 'up' ? 'new-password' : 'current-password'
-                    }
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
+                  <div className="relative">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={
+                        authMode === 'up' ? 'new-password' : 'current-password'
+                      }
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={
+                        showPassword ? 'Hide password' : 'Show password'
+                      }
+                      aria-pressed={showPassword}
+                      className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {authMode === 'up' && (
