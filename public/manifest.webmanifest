@@ -1,12 +1,20 @@
 {
+  "id": "/",
   "name": "Diadikasia",
   "short_name": "Diadikasia",
+  "description": "Learn nursing and surgical procedures from reviewed clinical instructors with interactive step-by-step practice.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0f172a",
+  "background_color": "#ffffff",
   "icons": [
     {
       "src": "/assets/icons/icon-192.png",
       "type": "image/png",
-      "sizes": "1024x1024",
-      "purpose": "any maskable"
+      "sizes": "192x192",
+      "purpose": "any"
     }
   ]
 }

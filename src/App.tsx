@@ -171,6 +171,14 @@ import {
   subscribeToFeedbackUpdates,
   updateFeedbackByAdminInSupabase,
 } from './services/feedback';
+import {
+  capturePendingChatFromUrl,
+  clearPendingChatUser,
+  disableWebPushForUser,
+  isValidChatUserId,
+  storePendingChatUser,
+  syncExistingPushSubscription,
+} from './services/push';
 
 const NAV_ITEMS: Array<{
   id: MainTab;
@@ -352,6 +360,9 @@ export default function App() {
       : readStored(STORAGE_KEYS.unreadCounts, INITIAL_UNREAD),
   );
   const [activeChat, setActiveChat] = useState<string | null>(null);
+  const [pendingPushChatUserId, setPendingPushChatUserId] = useState<
+    string | null
+  >(() => capturePendingChatFromUrl());
   const [chatsLoading, setChatsLoading] = useState<boolean>(
     isSupabaseConfigured,
   );
@@ -437,6 +448,10 @@ export default function App() {
   const chatsRef = useRef<Record<string, ChatMessage[]>>(chats);
   chatsRef.current = chats;
   const seenChatMsgIdsRef = useRef<Set<number>>(new Set());
+  const retriedPendingChatRef = useRef<string | null>(null);
+  const handleSelectChatRef = useRef<
+    ((friendName: string | null) => Promise<void>) | null
+  >(null);
 
   // Persist local procedures, study progress, and community state (demo mode only for backend-integrated tables)
   useEffect(() => {
@@ -1611,6 +1626,109 @@ export default function App() {
     });
   }, [screen, user.id]);
 
+  // Listen for Service Worker notification clicks & push subscription renewals
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      const data = event.data as
+        | { type?: string; chatUserId?: unknown }
+        | undefined;
+      if (!data || typeof data.type !== 'string') return;
+
+      if (data.type === 'DIADIKASIA_OPEN_CHAT') {
+        if (isValidChatUserId(data.chatUserId)) {
+          const cleanId = data.chatUserId.trim();
+          retriedPendingChatRef.current = null;
+          storePendingChatUser(cleanId);
+          setPendingPushChatUserId(cleanId);
+        }
+        return;
+      }
+
+      if (
+        data.type === 'DIADIKASIA_PUSH_SUBSCRIPTION_CHANGED' &&
+        userRef.current.id
+      ) {
+        void syncExistingPushSubscription();
+      }
+    };
+
+    navigator.serviceWorker.addEventListener(
+      'message',
+      handleServiceWorkerMessage,
+    );
+    return () => {
+      navigator.serviceWorker.removeEventListener(
+        'message',
+        handleServiceWorkerMessage,
+      );
+    };
+  }, []);
+
+  // Silently re-sync an already-granted browser push subscription with Supabase on sign-in
+  useEffect(() => {
+    if (screen !== 'app' || !isSupabaseConfigured || !user.id) return;
+    if (isAdministrativeRole(user.role)) return;
+    void syncExistingPushSubscription();
+  }, [screen, user.id, user.role]);
+
+  // Open target chat thread after clicking a Web Push notification (including after sign-in)
+  useEffect(() => {
+    if (!pendingPushChatUserId) return;
+    if (screen !== 'app' || !user.id) return;
+
+    if (isAdministrativeRole(user.role)) {
+      retriedPendingChatRef.current = null;
+      clearPendingChatUser();
+      setPendingPushChatUserId(null);
+      return;
+    }
+
+    if (friendsLoading) return;
+
+    const targetFriend = friends.find((f) => f.id === pendingPushChatUserId);
+    if (targetFriend) {
+      retriedPendingChatRef.current = null;
+      clearPendingChatUser();
+      setPendingPushChatUserId(null);
+      setOpenVideoId(null);
+      setSheet(null);
+      setActiveTab('friends');
+      if (handleSelectChatRef.current) {
+        void handleSelectChatRef.current(targetFriend.name);
+      } else {
+        setActiveChat(targetFriend.name);
+      }
+      return;
+    }
+
+    if (
+      isSupabaseConfigured &&
+      retriedPendingChatRef.current !== pendingPushChatUserId
+    ) {
+      retriedPendingChatRef.current = pendingPushChatUserId;
+      void refreshFriendshipsState(user.id, false);
+      return;
+    }
+
+    retriedPendingChatRef.current = null;
+    clearPendingChatUser();
+    setPendingPushChatUserId(null);
+    showToast('That conversation is no longer available.');
+  }, [
+    pendingPushChatUserId,
+    screen,
+    user.id,
+    user.role,
+    friends,
+    friendsLoading,
+    refreshFriendshipsState,
+    showToast,
+  ]);
+
   // Subscribe to Realtime Feedback updates (status/reply for user, new/updated for Supreme Admin)
   useEffect(() => {
     if (screen !== 'app' || !isSupabaseConfigured || !user.id) return;
@@ -1744,11 +1862,25 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    const signingOutUserId = userRef.current.id;
     appliedAuthUserIdRef.current = null;
     inFlightAuthUserIdRef.current = null;
     recoveryModeRef.current = false;
     setAuthNotice(undefined);
-    void signOutSupabase();
+    const signOutCleanup = async () => {
+      if (isSupabaseConfigured && signingOutUserId) {
+        try {
+          await Promise.race([
+            disableWebPushForUser({ unsubscribeBrowser: true }),
+            new Promise((resolve) => window.setTimeout(resolve, 1500)),
+          ]);
+        } catch {
+          // ignore push cleanup errors on sign-out
+        }
+      }
+      await signOutSupabase();
+    };
+    void signOutCleanup();
     try {
       localStorage.removeItem(STORAGE_KEYS.user);
     } catch {
@@ -3673,6 +3805,7 @@ export default function App() {
       });
     }
   };
+  handleSelectChatRef.current = handleSelectChat;
 
   const handleRetryChat = async (friendName: string) => {
     if (!isSupabaseConfigured || !user.id) return;
@@ -4800,6 +4933,7 @@ export default function App() {
             onClearFeedbackHighlight={() => setHighlightedFeedbackId(null)}
             requestedAdminTab={requestedAdminTab}
             onClearRequestedAdminTab={() => setRequestedAdminTab(null)}
+            onToast={showToast}
           />
         )}
       </main>

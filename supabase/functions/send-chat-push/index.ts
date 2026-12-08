@@ -220,12 +220,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: profileErr.message }, 500);
   }
 
-  const senderProfile = (participantProfiles || []).find(
-    (p) => p.id === msg.sender_id,
-  );
-  const recipientProfile = (participantProfiles || []).find(
-    (p) => p.id === msg.recipient_id,
-  );
+  const profiles = (participantProfiles || []) as Array<{
+    id: string;
+    name: string | null;
+    role: string;
+  }>;
+
+  const senderProfile = profiles.find((p) => p.id === msg.sender_id);
+  const recipientProfile = profiles.find((p) => p.id === msg.recipient_id);
 
   if (
     !senderProfile ||
