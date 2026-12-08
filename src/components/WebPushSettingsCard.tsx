@@ -132,6 +132,13 @@ export const WebPushSettingsCard: React.FC<WebPushSettingsCardProps> = ({
         </p>
       )}
 
+      {snapshot.status === 'invalid_vapid_key' && (
+        <p className="text-xs text-red-700 leading-snug" role="alert">
+          {snapshot.vapidError ||
+            'VITE_VAPID_PUBLIC_KEY is invalid. Expected an uncompressed 65-byte P-256 public key.'}
+        </p>
+      )}
+
       {snapshot.status === 'denied' && (
         <p className="text-xs text-red-700 leading-snug">
           Notifications are currently blocked by your browser. Allow

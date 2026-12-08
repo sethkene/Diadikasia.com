@@ -15,6 +15,7 @@ export type WebPushStatus =
   | 'unsupported'
   | 'ios_needs_install'
   | 'missing_vapid_key'
+  | 'invalid_vapid_key'
   | 'denied'
   | 'enabled'
   | 'ready';
@@ -26,6 +27,7 @@ export interface WebPushStateSnapshot {
   standalonePwa: boolean;
   hasSubscription: boolean;
   vapidConfigured: boolean;
+  vapidError?: string;
 }
 
 export function isValidChatUserId(value: unknown): value is string {
@@ -34,7 +36,10 @@ export function isValidChatUserId(value: unknown): value is string {
 
 export function getVapidPublicKey(): string {
   const raw = import.meta.env.VITE_VAPID_PUBLIC_KEY;
-  return typeof raw === 'string' ? raw.trim() : '';
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned || cleaned.includes('YOUR_VAPID_PUBLIC_KEY')) return '';
+  return cleaned;
 }
 
 export function isIOSDevice(): boolean {
@@ -81,8 +86,9 @@ function detectPushPlatform(): 'android_web' | 'ios_pwa' | 'desktop_web' | 'web'
 export function urlBase64ToUint8Array(
   base64String: string,
 ): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding)
+  const normalized = base64String.trim().replace(/\s+/g, '');
+  const padding = '='.repeat((4 - (normalized.length % 4)) % 4);
+  const base64 = (normalized + padding)
     .replace(/-/g, '+')
     .replace(/_/g, '/');
 
@@ -93,6 +99,52 @@ export function urlBase64ToUint8Array(
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+export function decodeAndValidateVapidPublicKey(vapidPublicKey: string): {
+  applicationServerKey?: Uint8Array<ArrayBuffer>;
+  error?: string;
+} {
+  const normalized = vapidPublicKey.trim().replace(/\s+/g, '');
+  if (!normalized) {
+    return {
+      error: 'Web Push public key (VITE_VAPID_PUBLIC_KEY) is not configured.',
+    };
+  }
+
+  if (!/^[A-Za-z0-9\-_]+={0,2}$/.test(normalized)) {
+    return {
+      error:
+        'VITE_VAPID_PUBLIC_KEY contains invalid characters. Expected a Base64URL-encoded uncompressed P-256 public key.',
+    };
+  }
+
+  try {
+    const keyBytes = urlBase64ToUint8Array(normalized);
+    if (keyBytes.byteLength !== 65 || keyBytes[0] !== 0x04) {
+      const firstByteHex =
+        keyBytes.byteLength > 0
+          ? `0x${keyBytes[0].toString(16).padStart(2, '0')}`
+          : 'none';
+      return {
+        error: `Invalid VITE_VAPID_PUBLIC_KEY: decoded ${keyBytes.byteLength} bytes starting with ${firstByteHex}; expected an uncompressed 65-byte P-256 key starting with 0x04 (87 Base64URL characters starting with "B"). Check your environment variable / Secrets.`,
+      };
+    }
+    return { applicationServerKey: keyBytes };
+  } catch {
+    return {
+      error:
+        'Unable to decode VITE_VAPID_PUBLIC_KEY as Base64URL. Verify the full public key is configured.',
+    };
+  }
+}
+
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 async function ensureServiceWorkerRegistration(): Promise<ServiceWorkerRegistration> {
@@ -190,7 +242,8 @@ export async function getWebPushState(): Promise<WebPushStateSnapshot> {
   }
 
   const permission = Notification.permission;
-  if (!vapidConfigured) {
+  const vapidPublicKey = getVapidPublicKey();
+  if (!vapidPublicKey) {
     return {
       status: 'missing_vapid_key',
       permission,
@@ -198,6 +251,19 @@ export async function getWebPushState(): Promise<WebPushStateSnapshot> {
       standalonePwa,
       hasSubscription: false,
       vapidConfigured: false,
+    };
+  }
+
+  const decodedKey = decodeAndValidateVapidPublicKey(vapidPublicKey);
+  if (!decodedKey.applicationServerKey) {
+    return {
+      status: 'invalid_vapid_key',
+      permission,
+      iosDevice,
+      standalonePwa,
+      hasSubscription: false,
+      vapidConfigured: false,
+      vapidError: decodedKey.error,
     };
   }
 
@@ -252,12 +318,16 @@ export async function enableWebPushForUser(): Promise<{
   }
 
   const vapidPublicKey = getVapidPublicKey();
-  if (!vapidPublicKey) {
+  const decodedKey = decodeAndValidateVapidPublicKey(vapidPublicKey);
+  if (!decodedKey.applicationServerKey) {
     return {
       snapshot: await getWebPushState(),
-      error: 'Web Push public key (VITE_VAPID_PUBLIC_KEY) is not configured.',
+      error:
+        decodedKey.error ||
+        'Web Push public key (VITE_VAPID_PUBLIC_KEY) is not configured.',
     };
   }
+  const applicationServerKey = decodedKey.applicationServerKey;
 
   if (!isSupabaseConfigured || !supabase) {
     return {
@@ -285,10 +355,20 @@ export async function enableWebPushForUser(): Promise<{
     }
 
     let subscription = await registration.pushManager.getSubscription();
+    if (subscription?.options?.applicationServerKey) {
+      const existingKey = new Uint8Array(
+        subscription.options.applicationServerKey,
+      );
+      if (!uint8ArraysEqual(existingKey, applicationServerKey)) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
+    }
+
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        applicationServerKey,
       });
     }
 

@@ -4,8 +4,38 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function isValidUncompressedP256VapidKey(value: string | undefined): boolean {
+  if (!value) return false;
+  const cleaned = value.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!/^[A-Za-z0-9\-_]+={0,2}$/.test(cleaned)) return false;
+  const padding = '='.repeat((4 - (cleaned.length % 4)) % 4);
+  const base64 = (cleaned + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const buf = Buffer.from(base64, 'base64');
+  return buf.length === 65 && buf[0] === 0x04;
+}
+
+function resolveVapidKeyOverride(): Record<string, string> | undefined {
+  const procVal = process.env.VITE_VAPID_PUBLIC_KEY;
+  if (!procVal || isValidUncompressedP256VapidKey(procVal)) {
+    return undefined;
+  }
+  const envLocalPath = path.resolve(__dirname, '.env.local');
+  if (!fs.existsSync(envLocalPath)) return undefined;
+  const content = fs.readFileSync(envLocalPath, 'utf8');
+  const match = content.match(/^\s*VITE_VAPID_PUBLIC_KEY\s*=\s*(.+)\s*$/m);
+  const localVal = match?.[1]?.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (localVal && isValidUncompressedP256VapidKey(localVal)) {
+    return {
+      'import.meta.env.VITE_VAPID_PUBLIC_KEY': JSON.stringify(localVal),
+    };
+  }
+  return undefined;
+}
+
 export default defineConfig(() => {
+  const vapidDefine = resolveVapidKeyOverride();
   return {
+    define: vapidDefine,
     plugins: [
       react(),
       tailwindcss(),
