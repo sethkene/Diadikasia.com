@@ -682,7 +682,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
 
                 {authMode === 'up' && (
                   <p className="text-xs font-bold text-white auth-text-legible mt-3">
-                    All new accounts start as a normal learner profile. Clinical
+                    All new accounts start as a standard profile. Clinical
                     instructors can apply for verification inside Profile after
                     signing in.
                   </p>

@@ -19,6 +19,7 @@ export interface UserProfile {
   email: string;
   name: string;
   role: UserRole;
+  clinicalTitle?: string;
   qualifications?: string;
   youtubeHandle?: string;
   approvedAt?: string;

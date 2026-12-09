@@ -28,11 +28,11 @@ import {
   getInitials,
   getProcedureGradient,
 } from '../utils/format';
+import { sanitizeReelRoleLabel } from '../utils/clinicalTitle';
 
 interface ReelsViewProps {
   posts: ReelPost[];
   reasonsByPostId: Record<number, string>;
-  topInterests: string[];
   signals: ReelSignals;
   milestones: PracticeMilestone[];
   shareEnabled: boolean;
@@ -68,7 +68,6 @@ interface ReelsViewProps {
 export const ReelsView: React.FC<ReelsViewProps> = ({
   posts,
   reasonsByPostId,
-  topInterests,
   signals,
   milestones,
   shareEnabled,
@@ -127,6 +126,12 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   const [floatingMilestone, setFloatingMilestone] = useState<{
     postId: number;
     milestone: PracticeMilestone;
+    key: number;
+  } | null>(null);
+
+  const [floatingReason, setFloatingReason] = useState<{
+    postId: number;
+    label: string;
     key: number;
   } | null>(null);
 
@@ -237,6 +242,28 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     }, 2600);
     return () => window.clearTimeout(t);
   }, [floatingMilestone]);
+
+  // Flash recommendation context (e.g. "New upload in discovery pool") briefly on reel change, then dismiss
+  useEffect(() => {
+    if (!isScreenActive || effectiveActivePostId === null) {
+      setFloatingReason(null);
+      return;
+    }
+    const label = reasonsByPostId[effectiveActivePostId];
+    if (!label) {
+      setFloatingReason(null);
+      return;
+    }
+    setFloatingReason({
+      postId: effectiveActivePostId,
+      label,
+      key: Date.now(),
+    });
+    const t = window.setTimeout(() => {
+      setFloatingReason(null);
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, [effectiveActivePostId, isScreenActive, feedTab, reasonsByPostId]);
 
   // Auto-dismiss double-tap heart animation
   useEffect(() => {
@@ -509,26 +536,19 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     onEnsureLike(postId);
   };
 
-  const jumpToPost = (postId: number) => {
-    const target = scrollRef.current?.querySelector(
-      `[data-post-id="${postId}"]`,
-    );
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
   const hasCustomHidden =
     signals.notInterestedPostIds.length > 0 ||
     Object.keys(signals.notInterestedGenres).length > 0;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="max-w-[460px] mx-auto w-full">
       {/* Main vertical snap-scroll reels player */}
-      <div className="lg:col-span-7 xl:col-span-6">
-        <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+      <div>
+        <div className="flex items-center justify-between gap-2.5 mb-3 flex-wrap">
           <div
             role="tablist"
             aria-label="Reels feed mode"
-            className="grid grid-cols-2 bg-slate-200/80 rounded-xl p-1 gap-1"
+            className="grid grid-cols-2 bg-white/85 backdrop-blur-md border border-white/60 rounded-xl p-1 gap-1 shadow-xs"
           >
             <button
               type="button"
@@ -537,8 +557,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
               onClick={() => onChangeFeedTab('for_you')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[36px] transition-colors ${
                 feedTab === 'for_you'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
               }`}
             >
               For You
@@ -550,27 +570,39 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
               onClick={() => onChangeFeedTab('friends')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[36px] transition-colors ${
                 feedTab === 'friends'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
               }`}
             >
               Friends
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenNewPost}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[40px] transition-colors shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Post</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {hasCustomHidden && (
+              <button
+                type="button"
+                onClick={onResetPreferences}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/85 hover:bg-white text-xs font-semibold text-teal-700 min-h-[40px] shadow-xs transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset hidden</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenNewPost}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[40px] shadow-sm transition-colors shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Post</span>
+            </button>
+          </div>
         </div>
 
-        <p className="text-xs text-slate-500 mb-2.5">
+        <p className="text-xs font-semibold text-white auth-text-legible mb-2.5">
           {feedTab === 'for_you'
-            ? 'Double-tap to like. Ranked by your clinical study focus and practice conversions.'
+            ? 'Double-tap to like. Swipe up for the next reel.'
             : 'Posts from your connected study friends and your own uploads.'}
         </p>
 
@@ -597,15 +629,15 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
             )}
           </div>
         ) : posts.length === 0 ? (
-          <div className="h-[420px] rounded-2xl border border-slate-200 bg-white p-6 flex flex-col items-center justify-center text-center">
-            <div className="font-display font-bold text-base text-slate-900">
+          <div className="h-[420px] rounded-2xl border border-white/35 bg-slate-950/35 p-6 flex flex-col items-center justify-center text-center">
+            <div className="font-display font-extrabold text-base text-white auth-text-legible">
               {feedTab === 'friends'
                 ? 'No posts from friends yet'
                 : hasCustomHidden
                 ? 'No posts left in this feed'
                 : 'No community Reels yet'}
             </div>
-            <p className="text-sm text-slate-500 mt-1.5 max-w-xs">
+            <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1.5 max-w-xs">
               {feedTab === 'friends'
                 ? 'Switch to For You to explore clinical tips across the community, or add more study friends.'
                 : hasCustomHidden
@@ -654,7 +686,9 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                 const linkedVideo = post.vid
                   ? videos.find((v) => v.id === post.vid)
                   : undefined;
-                const reason = reasonsByPostId[post.id];
+                const showReasonPopup = Boolean(
+                  floatingReason && floatingReason.postId === post.id,
+                );
                 const showMilestone =
                   shareEnabled &&
                   floatingMilestone &&
@@ -817,7 +851,9 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                   {showMilestone && floatingMilestone && (
                     <div
                       key={floatingMilestone.key}
-                      className="pointer-events-none absolute top-13 left-3 right-16 z-20 animate-float-fade"
+                      className={`pointer-events-none absolute left-3 right-16 z-20 animate-float-fade ${
+                        showReasonPopup ? 'top-12' : 'top-3'
+                      }`}
                     >
                       <div className="inline-flex items-center gap-2 bg-slate-950/80 backdrop-blur-md border border-amber-400/50 text-white rounded-full px-3 py-1.5 shadow-lg max-w-full">
                         <span className="inline-flex items-center gap-1 font-mono tabular-nums text-xs font-extrabold text-amber-300 shrink-0">
@@ -832,11 +868,14 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     </div>
                   )}
 
-                  {/* Top quiet recommendation context */}
-                  {reason && (
-                    <div className="absolute top-3 left-3 right-16 z-10 pointer-events-none">
-                      <span className="inline-block text-[11px] font-medium text-white/90 bg-black/45 backdrop-blur-xs px-2.5 py-1 rounded-lg">
-                        {reason}
+                  {/* Ephemeral discovery/recommendation flash pop-up (disappears automatically so it never blocks video) */}
+                  {showReasonPopup && floatingReason && (
+                    <div
+                      key={floatingReason.key}
+                      className="absolute top-3 left-3 right-16 z-20 pointer-events-none animate-float-fade"
+                    >
+                      <span className="inline-block text-[11px] font-semibold text-white bg-slate-950/75 backdrop-blur-xs border border-white/20 px-3 py-1 rounded-lg shadow-md">
+                        {floatingReason.label}
                       </span>
                     </div>
                   )}
@@ -858,10 +897,18 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-white/80 mt-0.5">
-                      {post.role} · {post.ago}
-                      {post.category ? ` · ${post.category}` : ''}
-                    </div>
+                    {(() => {
+                      const metaParts = [
+                        sanitizeReelRoleLabel(post.role),
+                        post.ago,
+                        post.category,
+                      ].filter(Boolean);
+                      return metaParts.length > 0 ? (
+                        <div className="text-xs text-white/80 mt-0.5">
+                          {metaParts.join(' · ')}
+                        </div>
+                      ) : null;
+                    })()}
                     {post.caption && (
                       <p className="text-sm text-white mt-2 leading-snug">
                         {post.caption}
@@ -1034,98 +1081,6 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
           </div>
         )}
       </div>
-
-      {/* Desktop Context Column */}
-      <aside className="hidden lg:block lg:col-span-5 xl:col-span-6 space-y-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display font-bold text-base text-slate-900">
-              How your feed adapts
-            </h3>
-            {hasCustomHidden && (
-              <button
-                type="button"
-                onClick={onResetPreferences}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:text-teal-700"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset hidden</span>
-              </button>
-            )}
-          </div>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Diadikasia ranks Reels using educational relevance rather than pure
-            watch time—balancing verified instructors, procedures you save or
-            practice, and new community uploads. Practice scores appear briefly
-            as non-blocking pop-ups while videos keep playing.
-          </p>
-          <div className="pt-2 border-t border-slate-100 text-xs space-y-1.5">
-            <div className="text-slate-500">
-              <span className="font-semibold text-slate-700">
-                Top study signals:
-              </span>{' '}
-              {topInterests.join(' · ')}
-            </div>
-            <div className="text-slate-500 tabular-nums">
-              <span className="font-semibold text-slate-700">
-                Practice conversions:
-              </span>{' '}
-              {signals.practiceConversions.length} ·{' '}
-              <span className="font-semibold text-slate-700">
-                Practice pop-ups:
-              </span>{' '}
-              {shareEnabled ? 'On' : 'Off'}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-display font-bold text-sm text-slate-900">
-              Queue order ({posts.length})
-            </h3>
-            <span className="text-xs text-slate-400">Click to jump</span>
-          </div>
-          <div className="divide-y divide-slate-100">
-            {posts.map((p, idx) => {
-              const linked = p.vid
-                ? videos.find((v) => v.id === p.vid)
-                : undefined;
-              return (
-                <div
-                  key={p.id}
-                  className="py-2.5 flex items-center justify-between gap-3"
-                >
-                  <button
-                    type="button"
-                    onClick={() => jumpToPost(p.id)}
-                    className="min-w-0 text-left group"
-                  >
-                    <div className="text-sm font-semibold text-slate-900 truncate group-hover:text-teal-700">
-                      <span className="font-mono tabular-nums text-xs text-slate-400 mr-1.5">
-                        {idx + 1}.
-                      </span>
-                      {p.caption || p.genre}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {p.by} · {reasonsByPostId[p.id] || p.ago}
-                    </div>
-                  </button>
-                  {linked && (
-                    <button
-                      type="button"
-                      onClick={() => onTryProcedure(linked.id, p.id)}
-                      className="text-xs font-semibold text-teal-600 hover:text-teal-700 shrink-0"
-                    >
-                      Practice
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </aside>
     </div>
   );
 };

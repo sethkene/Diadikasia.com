@@ -14,6 +14,10 @@ import type {
   UserProfile,
 } from '../types';
 import { INITIAL_REEL_SIGNALS } from '../data/seed';
+import {
+  resolveUserDisplayTitle,
+  sanitizeReelRoleLabel,
+} from '../utils/clinicalTitle';
 
 export const REEL_MEDIA_BUCKET = 'reel-media';
 export const MAX_REEL_MEDIA_BYTES = 20 * 1024 * 1024; // 20 MB (matches bucket limit)
@@ -154,7 +158,7 @@ export function mapReelRowToPost(
     authorId: row.author_id || undefined,
     kind: row.kind,
     by: row.author_display,
-    role: row.author_role,
+    role: sanitizeReelRoleLabel(row.author_role),
     org: row.author_org || '',
     reg: row.author_reg || '',
     bio: row.author_bio || '',
@@ -285,12 +289,11 @@ export async function createReelInSupabase(params: {
     return { error: uploadErr.message };
   }
 
-  const roleLabel =
-    user.role === 'instructor'
-      ? 'Clinical instructor'
-      : user.role === 'admin' || user.role === 'sub_admin'
-      ? 'Contributor'
-      : 'Learner';
+  const roleLabel = resolveUserDisplayTitle({
+    role: user.role,
+    clinicalTitle: user.clinicalTitle,
+    qualifications: user.qualifications,
+  });
 
   const isVerifiedAuthor =
     user.role === 'instructor' || user.role === 'admin';
@@ -301,7 +304,7 @@ export async function createReelInSupabase(params: {
     .from('reels')
     .insert({
       author_id: user.id,
-      author_display: user.name || 'Learner',
+      author_display: user.name || 'Diadikasia member',
       author_role: roleLabel,
       author_org: '',
       author_reg: '',
@@ -627,7 +630,7 @@ export async function fetchPracticeMilestonesFromSupabase(
     const createdMs = new Date(row.created_at).getTime();
     return {
       id: row.id,
-      userName: nameById.get(row.user_id) || 'Learner',
+      userName: nameById.get(row.user_id) || 'Member',
       procedureTitle: proc?.title || 'Clinical procedure',
       vid: row.procedure_id,
       category: proc?.category || 'Clinical skills',

@@ -172,9 +172,9 @@ export const INITIAL_PRACTICE_MILESTONES: PracticeMilestone[] = [
 export const INITIAL_VIDEOS: ProcedureVideo[] = [];
 
 export const INITIAL_FRIENDS: Friend[] = [
-  { name: 'Chidi Okafor', online: true, role: 'Learner' },
+  { name: 'Chidi Okafor', online: true, role: 'Student Nurse' },
   { name: 'Amina Garba', online: false, lastSeen: '2h ago', role: 'Nurse educator' },
-  { name: 'Lena Hartmann', online: true, role: 'Learner' },
+  { name: 'Lena Hartmann', online: true, role: '' },
 ];
 
 export const DISCOVER_PEOPLE: PersonCandidate[] = [

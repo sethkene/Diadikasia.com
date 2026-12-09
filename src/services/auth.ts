@@ -5,6 +5,7 @@ import {
   supabaseConfigError,
 } from '../lib/supabase';
 import type { UserProfile, UserRole } from '../types';
+import { sanitizeClinicalTitle } from '../utils/clinicalTitle';
 
 export const AUTH_EMAIL_REDIRECT_URL = 'https://diadikasia-com.ai.studio';
 
@@ -22,6 +23,7 @@ export interface ProfileRow {
   email: string;
   name: string;
   role: UserRole;
+  bio: string | null;
   qualifications: string | null;
   youtube_handle: string | null;
   approved_at: string | null;
@@ -292,12 +294,17 @@ export function processAuthCallbackFromUrl(): Promise<AuthCallbackResult> {
 
 export function mapProfileRowToUser(row: ProfileRow): UserProfile {
   const role = normalizeUserRole(row.role) ?? 'learner';
+  const clinicalTitle =
+    sanitizeClinicalTitle(row.bio) ||
+    (role === 'learner' ? sanitizeClinicalTitle(row.qualifications) : '');
   return {
     id: row.id,
     email: row.email,
     name: row.name,
     role,
-    qualifications: row.qualifications || undefined,
+    clinicalTitle: clinicalTitle || undefined,
+    qualifications:
+      role === 'instructor' ? row.qualifications || undefined : undefined,
     youtubeHandle: row.youtube_handle || undefined,
     approvedAt: row.approved_at || undefined,
     permissions:
@@ -321,7 +328,7 @@ export async function fetchAuthoritativeMyProfile(
   const { data, error } = await supabase
     .from('profiles')
     .select(
-      'id, email, name, role, qualifications, youtube_handle, approved_at, can_review_videos, can_moderate_posts, share_practice_popups',
+      'id, email, name, role, bio, qualifications, youtube_handle, approved_at, can_review_videos, can_moderate_posts, share_practice_popups',
     )
     .eq('id', userId)
     .maybeSingle();
@@ -407,7 +414,7 @@ export async function fetchDirectoryProfiles(
     const { data, error } = await supabase
       .from('profiles')
       .select(
-        'id, email, name, role, qualifications, youtube_handle, approved_at, can_review_videos, can_moderate_posts, share_practice_popups',
+        'id, email, name, role, bio, qualifications, youtube_handle, approved_at, can_review_videos, can_moderate_posts, share_practice_popups',
       )
       .order('created_at', { ascending: true });
 
@@ -422,13 +429,17 @@ export async function fetchDirectoryProfiles(
   return (data as PublicDirectoryRow[]).flatMap((row) => {
     const role = normalizeUserRole(row.role);
     if (!role) return [];
+    const clinicalTitle =
+      role === 'learner' ? sanitizeClinicalTitle(row.qualifications) : '';
     return [
       {
         id: row.id,
         email: '',
         name: row.name,
         role,
-        qualifications: row.qualifications || undefined,
+        clinicalTitle: clinicalTitle || undefined,
+        qualifications:
+          role === 'instructor' ? row.qualifications || undefined : undefined,
         youtubeHandle: row.youtube_handle || undefined,
         approvedAt: row.approved_at || undefined,
       },
@@ -748,6 +759,45 @@ export async function updateMySharePopupsPreference(
     .from('profiles')
     .update({ share_practice_popups: enabled })
     .eq('id', userId);
+}
+
+export async function updateMyClinicalTitle(
+  userId: string,
+  userRole: UserRole,
+  title: string,
+): Promise<{ clinicalTitle: string; error?: string }> {
+  const cleaned = sanitizeClinicalTitle(title);
+  if (!isSupabaseConfigured || !supabase) {
+    return { clinicalTitle: cleaned };
+  }
+
+  const patch: Record<string, string | null> = {
+    bio: cleaned || null,
+  };
+  // Mirror optional title into qualifications for standard accounts so the
+  // existing public directory RPC displays it in Friends & Discover immediately.
+  if (userRole === 'learner') {
+    patch.qualifications = cleaned || null;
+  }
+
+  const { error } = await supabase
+    .from('profiles')
+    .update(patch)
+    .eq('id', userId);
+
+  if (error) {
+    return { clinicalTitle: cleaned, error: error.message };
+  }
+
+  // Keep author_role in sync on this user's own community Reels
+  if (userRole === 'learner') {
+    await supabase
+      .from('reels')
+      .update({ author_role: cleaned })
+      .eq('author_id', userId);
+  }
+
+  return { clinicalTitle: cleaned };
 }
 
 export async function signOutSupabase(): Promise<void> {

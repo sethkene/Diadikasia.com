@@ -24,6 +24,10 @@ import {
   getInitials,
   getProcedureGradient,
 } from '../utils/format';
+import {
+  resolveUserDisplayTitle,
+  sanitizeReelRoleLabel,
+} from '../utils/clinicalTitle';
 
 interface BottomSheetsProps {
   sheet: SheetState | null;
@@ -266,18 +270,46 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
       const rawCredFromSheet = sheet.by.includes(',')
         ? sheet.by.split(',').slice(1).join(',').trim()
         : '';
-      const qualifications =
-        account?.qualifications ||
-        fallbackPerson?.qualifications ||
-        rawCredFromVideo ||
-        rawCredFromSheet ||
-        '';
+      const isVerified = Boolean(
+        account?.role === 'instructor' ||
+          (currentUser.role === 'admin' && account?.role === 'admin') ||
+          fallbackPerson?.role === 'Clinical instructor' ||
+          authorPosts.some((p) => p.verified) ||
+          uploadedVideos.length > 0,
+      );
+
+      const isInstructorProfile = Boolean(
+        account?.role === 'instructor' ||
+          fallbackPerson?.role === 'Clinical instructor' ||
+          uploadedVideos.length > 0,
+      );
+
+      const qualifications = isInstructorProfile
+        ? account?.qualifications ||
+          fallbackPerson?.qualifications ||
+          rawCredFromVideo ||
+          rawCredFromSheet ||
+          ''
+        : '';
 
       const sanitizedPostRole =
         authorPosts[0]?.role === 'Supreme Admin' ||
         authorPosts[0]?.role === 'Staff'
           ? 'Contributor'
-          : authorPosts[0]?.role;
+          : sanitizeReelRoleLabel(authorPosts[0]?.role);
+
+      const sanitizedFallbackRole = sanitizeReelRoleLabel(fallbackPerson?.role);
+
+      const accountDisplayTitle = account
+        ? resolveUserDisplayTitle({
+            role: account.role,
+            clinicalTitle: account.clinicalTitle,
+            qualifications:
+              account.role === 'instructor'
+                ? account.qualifications
+                : undefined,
+          })
+        : '';
 
       const roleLabel =
         account?.role === 'instructor'
@@ -290,17 +322,10 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
             : 'Clinical contributor'
           : fallbackPerson?.role === 'Clinical instructor'
           ? 'Verified clinical instructor'
-          : fallbackPerson?.role ||
+          : accountDisplayTitle ||
+            sanitizedFallbackRole ||
             sanitizedPostRole ||
-            (uploadedVideos.length > 0 ? 'Clinical instructor' : 'Learner');
-
-      const isVerified = Boolean(
-        account?.role === 'instructor' ||
-          (currentUser.role === 'admin' && account?.role === 'admin') ||
-          fallbackPerson?.role === 'Clinical instructor' ||
-          authorPosts.some((p) => p.verified) ||
-          uploadedVideos.length > 0,
-      );
+            (uploadedVideos.length > 0 ? 'Clinical instructor' : '');
 
       const org =
         uploadedVideos[0]?.organization || authorPosts[0]?.org || '';
@@ -339,7 +364,9 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
                   </span>
                 )}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">{roleLabel}</div>
+              {roleLabel && (
+                <div className="text-xs text-slate-500 mt-0.5">{roleLabel}</div>
+              )}
             </div>
           </div>
 

@@ -25,6 +25,11 @@ import type {
   UserProfile,
 } from '../types';
 import { getInitials } from '../utils/format';
+import {
+  CLINICAL_TITLE_SUGGESTIONS,
+  MAX_CLINICAL_TITLE_LENGTH,
+  sanitizeClinicalTitle,
+} from '../utils/clinicalTitle';
 import { AdminFeedbackTab } from './AdminFeedbackTab';
 import { FeedbackCentreSection } from './FeedbackCentreSection';
 import { ProcedureCard } from './ProcedureCard';
@@ -43,6 +48,9 @@ interface ProfileViewProps {
   completedStepsMap: Record<number, boolean[]>;
   shareEnabled: boolean;
   onToggleShare: (enabled: boolean) => void;
+  onUpdateClinicalTitle?: (
+    title: string,
+  ) => Promise<{ error?: string } | void>;
   onOpenApplyInstructor: () => void;
   onApproveApplication: (appId: number) => void;
   onDeclineApplication: (appId: number, note: string) => void;
@@ -132,6 +140,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   completedStepsMap,
   shareEnabled,
   onToggleShare,
+  onUpdateClinicalTitle,
   onOpenApplyInstructor,
   onApproveApplication,
   onDeclineApplication,
@@ -171,6 +180,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [staffErr, setStaffErr] = useState('');
   const [staffSaving, setStaffSaving] = useState(false);
   const [userSearch, setUserSearch] = useState('');
+  const [titleDraft, setTitleDraft] = useState(user.clinicalTitle || '');
+  const [titleSaving, setTitleSaving] = useState(false);
+  const [titleError, setTitleError] = useState('');
+
+  useEffect(() => {
+    setTitleDraft(user.clinicalTitle || '');
+  }, [user.clinicalTitle]);
+
+  const handleSaveClinicalTitle = async (nextRaw: string) => {
+    if (!onUpdateClinicalTitle || titleSaving) return;
+    setTitleError('');
+    setTitleSaving(true);
+    try {
+      const cleaned = sanitizeClinicalTitle(nextRaw);
+      const res = await onUpdateClinicalTitle(cleaned);
+      if (res && res.error) {
+        setTitleError(res.error);
+      } else {
+        setTitleDraft(cleaned);
+      }
+    } finally {
+      setTitleSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (user.role !== 'admin') {
@@ -207,7 +240,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const renderSavedVideosSection = () => (
     <div>
-      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+      <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible mb-2.5">
         Saved videos ({savedVideos.length})
       </h2>
       {savedVideos.length > 0 ? (
@@ -226,9 +259,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ))}
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6">
-          <div className="font-bold text-slate-900">Nothing saved yet</div>
-          <p className="text-sm text-slate-600 mt-1">
+        <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-6">
+          <div className="font-extrabold text-white auth-text-legible">
+            Nothing saved yet
+          </div>
+          <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1">
             Tap Save on any procedure video to keep it here for quick revision.
           </p>
         </div>
@@ -327,11 +362,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           );
         })
       ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5">
-          <div className="font-semibold text-sm text-slate-900">
+        <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-5">
+          <div className="font-extrabold text-sm text-white auth-text-legible">
             No open reported posts
           </div>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs font-semibold text-white/95 auth-text-legible mt-1">
             When users report a community Reel, it appears here for moderation.
           </p>
         </div>
@@ -339,8 +374,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     </div>
   );
 
-  // 1. NORMAL USER (LEARNER) PROFILE — Simple: Name, Apply to teach, Saved videos, Sign out
+  // 1. STANDARD MEMBER PROFILE — Name, Optional clinical title, Apply to teach, Saved videos, Sign out
   if (user.role === 'learner') {
+    const savedTitle = user.clinicalTitle || '';
+    const cleanedDraft = sanitizeClinicalTitle(titleDraft);
+    const hasTitleChanges = cleanedDraft !== savedTitle;
+
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-5">
@@ -352,9 +391,116 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="font-display font-bold text-base text-slate-900 truncate">
                 {user.name}
               </div>
+              {savedTitle && (
+                <div className="text-xs font-semibold text-teal-700 truncate mt-0.5">
+                  {savedTitle}
+                </div>
+              )}
               <div className="text-xs text-slate-500 truncate">{user.email}</div>
             </div>
           </div>
+
+          {onUpdateClinicalTitle && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveClinicalTitle(titleDraft);
+              }}
+              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
+            >
+              <div>
+                <label
+                  htmlFor="clinical-title-input"
+                  className="font-display font-bold text-sm text-slate-900 block"
+                >
+                  Your clinical title (optional)
+                </label>
+                <p className="text-xs text-slate-600 leading-relaxed mt-1">
+                  Pick a quick tag or type your own title to display on Reels
+                  and Friends, or leave it blank to show your name only.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {CLINICAL_TITLE_SUGGESTIONS.map((tag) => {
+                  const isSelected =
+                    cleanedDraft.toLowerCase() === tag.toLowerCase();
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      disabled={titleSaving}
+                      onClick={() => {
+                        setTitleError('');
+                        setTitleDraft(isSelected ? '' : tag);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                        isSelected
+                          ? 'bg-teal-600 border-teal-600 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-400 hover:bg-teal-50/60'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
+                <input
+                  id="clinical-title-input"
+                  type="text"
+                  maxLength={MAX_CLINICAL_TITLE_LENGTH}
+                  value={titleDraft}
+                  onChange={(e) => {
+                    setTitleError('');
+                    setTitleDraft(e.target.value);
+                  }}
+                  placeholder="e.g. Student Nurse, Intern, RN"
+                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[42px] text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+                <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+                  <span>Shown beside your name when set</span>
+                  <span>
+                    {titleDraft.length}/{MAX_CLINICAL_TITLE_LENGTH}
+                  </span>
+                </div>
+              </div>
+
+              {titleError && (
+                <p className="text-xs font-medium text-red-600" role="alert">
+                  {titleError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={titleSaving || !hasTitleChanges}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[40px] transition-colors"
+                >
+                  {titleSaving ? 'Saving…' : 'Save title'}
+                </button>
+                {(titleDraft || savedTitle) && (
+                  <button
+                    type="button"
+                    disabled={titleSaving}
+                    onClick={() => {
+                      if (savedTitle) {
+                        void handleSaveClinicalTitle('');
+                      } else {
+                        setTitleError('');
+                        setTitleDraft('');
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 min-h-[40px] transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
 
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
             <div className="font-display font-bold text-sm text-slate-900">
@@ -513,7 +659,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible mb-2">
               My video submissions ({mySubmissions.length})
             </h2>
             {mySubmissions.length > 0 ? (
@@ -552,7 +698,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-500">
+              <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-4 text-xs font-semibold text-white/95 auth-text-legible">
                 Videos you submit appear here with their clinical review status.
               </div>
             )}
@@ -666,7 +812,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {perms.canModeratePosts && (
             <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible mb-2.5">
                 Reported posts ({openReports.length} open)
               </h2>
               {renderReportedPostsList()}
@@ -772,7 +918,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* Admin Section Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-slate-200/75 p-1 rounded-xl w-full sm:w-fit">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/85 backdrop-blur-md border border-white/60 shadow-xs p-1 rounded-xl w-full sm:w-fit">
         {(
           [
             ['applications', `Applications (${pendingApps.length})`],
@@ -792,8 +938,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={() => setAdminTab(id)}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 min-h-[38px] transition-colors tabular-nums ${
               adminTab === id
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-700 hover:text-slate-950'
             }`}
           >
             {label}
@@ -805,7 +951,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {adminTab === 'applications' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
               Pending instructor applications ({pendingApps.length})
             </h2>
 
@@ -925,7 +1071,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {adminTab === 'instructors' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
               Verified clinical instructors allowed ({approvedInstructors.length})
             </h2>
           </div>
@@ -1012,7 +1158,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-600">
+            <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-6 text-sm font-semibold text-white/95 auth-text-legible">
               No instructors have been approved yet.
             </div>
           )}
@@ -1024,10 +1170,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
                 Sub-admin staff access control ({subAdmins.length})
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs font-semibold text-white/95 auth-text-legible mt-0.5">
                 Delegate video review or reported post moderation to trusted
                 staff without granting full admin control.
               </p>
@@ -1217,7 +1363,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
               <p className="text-xs text-slate-600">
                 Review procedure submissions from verified instructors before
-                they publish to Learners.
+                they publish to members.
               </p>
               <button
                 type="button"
@@ -1273,7 +1419,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="lg:col-span-7 space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
               Reported community posts ({openReports.length} open)
             </h2>
             {renderReportedPostsList()}
@@ -1324,7 +1470,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
             <div className="bg-white border border-slate-200 rounded-2xl p-4">
               <div className="text-xs font-semibold text-slate-500">
-                Learners
+                Members
               </div>
               <div className="font-display font-bold text-xl text-slate-900 mt-1 tabular-nums">
                 {learners.length}
@@ -1333,7 +1479,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
               Registered users ({filteredUsers.length})
             </h2>
             <input
@@ -1355,7 +1501,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     ? 'Sub-Admin Staff'
                     : acc.role === 'instructor'
                     ? 'Verified Instructor'
-                    : 'Learner';
+                    : acc.clinicalTitle || 'Member';
 
                 return (
                   <div

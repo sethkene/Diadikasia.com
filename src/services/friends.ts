@@ -9,6 +9,7 @@ import type {
   PersonCandidate,
   UserRole,
 } from '../types';
+import { resolveUserDisplayTitle } from '../utils/clinicalTitle';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,9 +37,14 @@ export function isAdministrativeRole(role: UserRole | string | undefined): boole
   return role === 'admin' || role === 'sub_admin';
 }
 
-export function formatUserRoleLabel(role: UserRole | string | undefined): string {
-  if (role === 'instructor') return 'Clinical instructor';
-  return 'Learner';
+export function formatUserRoleLabel(
+  role: UserRole | string | undefined,
+  qualificationsOrTitle?: string | null,
+): string {
+  return resolveUserDisplayTitle({
+    role,
+    qualifications: qualificationsOrTitle,
+  });
 }
 
 async function fetchSafeDirectoryMap(): Promise<{
@@ -97,8 +103,9 @@ export async function fetchDiscoverPeopleFromSupabase(
     .map((entry) => ({
       id: entry.id,
       name: entry.name,
-      role: formatUserRoleLabel(entry.role),
-      qualifications: entry.qualifications || undefined,
+      role: formatUserRoleLabel(entry.role, entry.qualifications),
+      qualifications:
+        entry.role === 'instructor' ? entry.qualifications || undefined : undefined,
     }));
 
   return { people };
@@ -171,8 +178,14 @@ export async function fetchFriendshipsFromSupabase(
       continue;
     }
     const otherName = otherProfile.name;
-    const otherRole = formatUserRoleLabel(otherProfile.role);
-    const otherQuals = otherProfile.qualifications || undefined;
+    const otherRole = formatUserRoleLabel(
+      otherProfile.role,
+      otherProfile.qualifications,
+    );
+    const otherQuals =
+      otherProfile.role === 'instructor'
+        ? otherProfile.qualifications || undefined
+        : undefined;
 
     if (row.status === 'accepted') {
       friends.push({

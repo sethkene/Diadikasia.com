@@ -327,17 +327,19 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           <div className="font-display font-bold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
             {friend.name}
           </div>
-          <div
-            className={`text-xs ${
-              friend.online ? 'text-emerald-600 font-medium' : 'text-slate-500'
-            }`}
-          >
-            {friend.online
-              ? 'Online'
-              : friend.lastSeen
-              ? `Last seen ${friend.lastSeen}`
-              : friend.role}
-          </div>
+          {(friend.online || friend.lastSeen || friend.role) && (
+            <div
+              className={`text-xs ${
+                friend.online ? 'text-emerald-600 font-medium' : 'text-slate-500'
+              }`}
+            >
+              {friend.online
+                ? 'Online'
+                : friend.lastSeen
+                ? `Last seen ${friend.lastSeen}`
+                : friend.role}
+            </div>
+          )}
         </button>
 
         <button
@@ -417,7 +419,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               Administrative accounts are private across Diadikasia and do not
-              appear in learner directories or send and receive friend requests.
+              appear in member directories or send and receive friend requests.
             </p>
           </div>
         ) : (
@@ -483,9 +485,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
                           {person.name}
                         </div>
-                        <div className="text-xs text-slate-500 truncate">
-                          {person.role}
-                        </div>
+                        {person.role && (
+                          <div className="text-xs text-slate-500 truncate">
+                            {person.role}
+                          </div>
+                        )}
                       </button>
 
                       {incomingReq && onAcceptRequest && onDeclineRequest ? (
@@ -565,9 +569,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       <div className="font-semibold text-xs text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
                         {req.name}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate">
-                        {req.role}
-                      </div>
+                      {req.role && (
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {req.role}
+                        </div>
+                      )}
                     </button>
                     {onCancelRequest && (
                       <button
@@ -617,9 +623,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
                         {req.name}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {req.role}
-                      </div>
+                      {req.role && (
+                        <div className="text-xs text-slate-500 truncate">
+                          {req.role}
+                        </div>
+                      )}
                     </button>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {onAcceptRequest && (
@@ -651,7 +659,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         )}
 
         <div>
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible mb-2.5">
             Friends ({friends.length})
           </h2>
           {loading ? (
@@ -743,17 +751,19 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div
-                        className={`text-xs ${
-                          friend.online ? 'text-emerald-600' : 'text-slate-500'
-                        }`}
-                      >
-                        {friend.online
-                          ? 'Online'
-                          : friend.lastSeen
-                          ? `Last seen ${friend.lastSeen}`
-                          : friend.role}
-                      </div>
+                      {(friend.online || friend.lastSeen || friend.role) && (
+                        <div
+                          className={`text-xs ${
+                            friend.online ? 'text-emerald-600' : 'text-slate-500'
+                          }`}
+                        >
+                          {friend.online
+                            ? 'Online'
+                            : friend.lastSeen
+                            ? `Last seen ${friend.lastSeen}`
+                            : friend.role}
+                        </div>
+                      )}
                       <div className="text-xs text-slate-500 truncate mt-0.5">
                         {preview}
                       </div>
@@ -776,11 +786,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         {selectedFriend ? (
           renderChatPanel(selectedFriend, false)
         ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center h-[560px] flex flex-col items-center justify-center">
-            <div className="font-display font-bold text-base text-slate-900">
+          <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-10 text-center h-[560px] flex flex-col items-center justify-center">
+            <div className="font-display font-extrabold text-base text-white auth-text-legible">
               Select a friend to message or schedule a study session
             </div>
-            <p className="text-sm text-slate-500 mt-1.5 max-w-sm">
+            <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1.5 max-w-sm">
               You can send procedure study invites, reminders, and share
               community reels directly with friends.
             </p>

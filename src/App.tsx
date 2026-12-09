@@ -8,6 +8,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { AppAmbientBackground } from './components/AppAmbientBackground';
 import { AuthMediaBackground } from './components/AuthMediaBackground';
 import { BottomSheets } from './components/BottomSheets';
 import { BrandMark, BrandWordmark } from './components/BrandLogo';
@@ -84,6 +85,10 @@ import {
   triggerHaptic,
 } from './utils/native';
 import { rankReels } from './utils/recommender';
+import {
+  resolveUserDisplayTitle,
+  sanitizeClinicalTitle,
+} from './utils/clinicalTitle';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAuthoritativeMyProfile,
@@ -92,6 +97,7 @@ import {
   processAuthCallbackFromUrl,
   signOutSupabase,
   subscribeToMyProfileChanges,
+  updateMyClinicalTitle,
   updateMySharePopupsPreference,
 } from './services/auth';
 import {
@@ -2380,7 +2386,7 @@ export default function App() {
       ? 'First try order'
       : 'Sequence completed';
 
-    const userName = user.name || 'Learner';
+    const userName = user.name || 'Member';
     const tempId = nextIdRef.current++;
     const procedureTitle = targetVideo?.title || 'Clinical procedure';
     const category = targetVideo?.category || 'Clinical skills';
@@ -3222,7 +3228,7 @@ export default function App() {
     if (isSupabaseConfigured && user.id) {
       const { report, error } = await submitPostReportToSupabase(
         user.id,
-        user.name || 'Learner',
+        user.name || 'Member',
         postId,
         reason,
       );
@@ -3242,7 +3248,7 @@ export default function App() {
       id: nextIdRef.current++,
       postId,
       reason,
-      reportedBy: user.name || 'Learner',
+      reportedBy: user.name || 'Member',
       reportedAt: 'Just now',
       status: 'open',
     };
@@ -3523,17 +3529,16 @@ export default function App() {
       return;
     }
 
-    const roleLabel =
-      user.role === 'instructor'
-        ? 'Clinical instructor'
-        : user.role === 'admin' || user.role === 'sub_admin'
-        ? 'Contributor'
-        : 'Learner';
+    const roleLabel = resolveUserDisplayTitle({
+      role: user.role,
+      clinicalTitle: user.clinicalTitle,
+      qualifications: user.qualifications,
+    });
 
     const newPost: ReelPost = {
       id: nextIdRef.current++,
       kind: postForm.kind === 'photo' ? 'photo' : 'video',
-      by: user.name || 'Learner',
+      by: user.name || 'Member',
       role: roleLabel,
       org: '',
       reg: '',
@@ -3635,12 +3640,91 @@ export default function App() {
     showToast('Feed preferences reset.');
   };
 
+  const handleUpdateClinicalTitle = async (
+    rawTitle: string,
+  ): Promise<{ error?: string }> => {
+    const cleaned = sanitizeClinicalTitle(rawTitle);
+
+    if (isSupabaseConfigured && user.id) {
+      const { clinicalTitle, error } = await updateMyClinicalTitle(
+        user.id,
+        user.role,
+        cleaned,
+      );
+      if (error) {
+        return { error };
+      }
+      const savedTitle = clinicalTitle ?? cleaned;
+      const savedRoleLabel = resolveUserDisplayTitle({
+        role: user.role,
+        clinicalTitle: savedTitle,
+        qualifications: user.qualifications,
+      });
+      setUser((prev) => ({
+        ...prev,
+        clinicalTitle: savedTitle || undefined,
+      }));
+      setAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === user.id ||
+          acc.email.toLowerCase() === user.email.toLowerCase()
+            ? { ...acc, clinicalTitle: savedTitle || undefined }
+            : acc,
+        ),
+      );
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.authorId === user.id ||
+          (!p.authorId && p.by.toLowerCase() === user.name.toLowerCase())
+            ? { ...p, role: savedRoleLabel }
+            : p,
+        ),
+      );
+      showToast(
+        savedTitle
+          ? `Profile title updated to "${savedTitle}".`
+          : 'Profile title cleared.',
+      );
+      return {};
+    }
+
+    const nextRoleLabel = resolveUserDisplayTitle({
+      role: user.role,
+      clinicalTitle: cleaned,
+      qualifications: user.qualifications,
+    });
+    setUser((prev) => ({
+      ...prev,
+      clinicalTitle: cleaned || undefined,
+    }));
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        acc.email.toLowerCase() === user.email.toLowerCase()
+          ? { ...acc, clinicalTitle: cleaned || undefined }
+          : acc,
+      ),
+    );
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.by.toLowerCase() === user.name.toLowerCase()
+          ? { ...p, role: nextRoleLabel }
+          : p,
+      ),
+    );
+    showToast(
+      cleaned
+        ? `Profile title updated to "${cleaned}".`
+        : 'Profile title cleared.',
+    );
+    return {};
+  };
+
   const handleAddComment = async (
     target: 'post' | 'video',
     id: number,
     text: string,
   ) => {
-    const authorName = user.name || 'Learner';
+    const authorName = user.name || 'Member';
     const newComment: CommentItem = {
       name: authorName,
       text,
@@ -4550,7 +4634,7 @@ export default function App() {
           <div
             role="group"
             aria-label="Procedure type"
-            className="grid grid-cols-2 sm:inline-flex bg-slate-200/80 rounded-xl p-1 gap-1"
+            className="grid grid-cols-2 sm:inline-flex bg-white/85 backdrop-blur-md border border-white/60 shadow-xs rounded-xl p-1 gap-1"
           >
             {(['nursing', 'surgical'] as Discipline[]).map((k) => {
               const active = discipline === k;
@@ -4566,7 +4650,7 @@ export default function App() {
                   className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
                     active
                       ? 'bg-teal-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-700 hover:text-slate-950'
                   }`}
                 >
                   {k === 'nursing'
@@ -4582,7 +4666,7 @@ export default function App() {
             aria-label="Region"
             className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0"
           >
-            <span className="text-xs font-medium text-slate-500 mr-1 shrink-0">
+            <span className="text-xs font-bold text-white auth-text-legible mr-1 shrink-0">
               Region
             </span>
             {(['All', ...REGIONS] as RegionFilter[]).map((r) => {
@@ -4595,8 +4679,8 @@ export default function App() {
                   onClick={() => setRegionFilter(r)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                     active
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      : 'bg-white/92 backdrop-blur-xs border-white/70 text-slate-800 hover:bg-white shadow-xs'
                   }`}
                 >
                   {r}
@@ -4620,8 +4704,8 @@ export default function App() {
                   onClick={() => setCategoryFilter(cat)}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors min-h-[38px] ${
                     active
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      : 'bg-white/92 backdrop-blur-xs border-white/70 text-slate-800 hover:bg-white shadow-xs'
                   }`}
                 >
                   {cat === 'All' ? 'All categories' : cat}
@@ -4683,11 +4767,11 @@ export default function App() {
 
     if (displayedVideos.length === 0) {
       return (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-lg">
-          <div className="font-display font-bold text-base text-slate-900">
+        <div className="bg-slate-950/35 border border-white/35 rounded-2xl p-6 max-w-lg">
+          <div className="font-display font-extrabold text-base text-white auth-text-legible">
             No videos here yet
           </div>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1">
             Nothing is published for this region and category. Verified
             instructors can add the first one.
           </p>
@@ -4737,8 +4821,9 @@ export default function App() {
     <>
       {showSplash && <Splash fadingOut={splashFadingOut} />}
       {authBgMounted && <AuthMediaBackground fadingOut={authBgFadingOut} />}
+      {!authBgMounted && <AppAmbientBackground />}
       <div
-        className={`relative z-10 min-h-screen bg-slate-50 flex flex-col${
+        className={`relative z-10 min-h-screen flex flex-col${
           authBgFadingOut ? ' auth-app-enter' : ''
         }`}
       >
@@ -4826,16 +4911,16 @@ export default function App() {
         {activeTab === 'home' && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h1 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <h1 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
                 {discipline === 'nursing' ? 'Nursing' : 'Surgical'} procedures
               </h1>
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 tabular-nums">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible tabular-nums">
                 {displayedVideos.length} videos
               </span>
             </div>
             {renderProcedureGrid()}
             {!isSupabaseConfigured && (
-              <p className="text-xs text-slate-400 pt-2">
+              <p className="text-xs font-semibold text-white/90 auth-text-legible pt-2">
                 Sample content for demonstration only.
               </p>
             )}
@@ -4847,7 +4932,7 @@ export default function App() {
             <div className="max-w-xl">
               <label
                 htmlFor="explore-search"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
+                className="block text-xs font-extrabold text-white auth-text-legible mb-1.5"
               >
                 Search procedures, instructors or schools
               </label>
@@ -4857,9 +4942,9 @@ export default function App() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="e.g. catheter, suturing"
-                className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="w-full border border-white/75 bg-white/95 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
-              <p className="text-xs text-slate-500 mt-1.5">
+              <p className="text-xs font-semibold text-white/95 auth-text-legible mt-1.5">
                 Searching {discipline} videos,{' '}
                 {regionFilter === 'All'
                   ? 'all regions'
@@ -4875,7 +4960,6 @@ export default function App() {
           <ReelsView
             posts={rankedReelsResult.rankedPosts}
             reasonsByPostId={rankedReelsResult.reasonsByPostId}
-            topInterests={rankedReelsResult.topInterests}
             signals={reelSignals}
             milestones={milestones}
             shareEnabled={shareEnabled}
@@ -5000,6 +5084,7 @@ export default function App() {
                 void updateMySharePopupsPreference(user.id, enabled);
               }
             }}
+            onUpdateClinicalTitle={handleUpdateClinicalTitle}
             onOpenApplyInstructor={() => setApplyModalOpen(true)}
             onApproveApplication={handleApproveApplication}
             onDeclineApplication={handleDeclineApplication}
