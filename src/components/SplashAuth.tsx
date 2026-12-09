@@ -11,7 +11,7 @@ import {
   verifySignupOtp,
 } from '../services/auth';
 import type { AuthMode, ScreenMode, UserProfile } from '../types';
-import { BrandMark, BrandWordmark } from './BrandLogo';
+import { Splash } from './Splash';
 
 export interface AuthNotice {
   error?: string;
@@ -73,19 +73,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
   }, [initialNotice]);
 
   if (screen === 'splash') {
-    return (
-      <div
-        onClick={onContinueFromSplash}
-        className="min-h-screen bg-white flex flex-col items-center justify-center text-center px-6 py-12 select-none"
-      >
-        <div className="flex flex-col items-center">
-          <BrandMark width={96} />
-          <div className="mt-5">
-            <BrandWordmark size={34} />
-          </div>
-        </div>
-      </div>
-    );
+    return <Splash />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -155,6 +143,11 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
           return;
         }
         if (result.needsEmailConfirmation) {
+          try {
+            localStorage.setItem('diadikasia_has_account_v1', '1');
+          } catch {
+            // ignore storage errors
+          }
           setSignupOtpStep(true);
           setInfoMsg(
             `Account created! We sent a confirmation link to ${cleanEmail}. Click that link in your email to confirm your account, or enter a 6-digit code below if included.`,
@@ -301,19 +294,68 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs">
+    <div className="relative z-10 min-h-screen flex flex-col items-center justify-center px-4 py-10">
+      <div className="mb-5 flex items-center justify-center">
+        <svg
+          width={52}
+          height={67}
+          viewBox="-8 -8 264 336"
+          fill="none"
+          role="img"
+          aria-label="Diadikasia"
+          className="drop-shadow-[0_8px_22px_rgba(4,20,38,0.45)]"
+        >
+          <defs>
+            <linearGradient id="auth-shield-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#1e5fb4" />
+              <stop offset="1" stopColor="#19a9b8" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M124 0 L248 31 V156 C248 235 190 290 124 320 C58 290 0 235 0 156 V31 Z"
+            fill="url(#auth-shield-g)"
+            stroke="#ffffff"
+            strokeWidth={10}
+            strokeLinejoin="round"
+          />
+          <path
+            d="M131 31 H157 V57 H183 V83 H157 V110 H131 V83 H104 V57 H131 Z"
+            fill="#fff"
+          />
+          <g
+            stroke="#fff"
+            strokeWidth={9}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M56 115 V136 C56 162 72 186 96 199 C116 218 150 228 176 218 C196 210 208 194 213 180" />
+            <path d="M107 115 V150" />
+            <circle cx="218" cy="168" r="12" />
+            <path
+              d="M146 205 C128 192 108 178 104 160 C101 146 112 136 124 137 C134 138 142 144 146 152 C150 144 158 138 168 137 C181 136 192 147 189 162 C185 179 164 192 146 205 Z"
+              fill="#e5213f"
+            />
+          </g>
+        </svg>
+      </div>
+
+      <div className="w-full max-w-md auth-glass-card p-5 sm:p-7">
         <div className="flex items-center gap-2.5">
-          <BrandMark width={30} />
-          <BrandWordmark size={22} />
+          <span
+            className="font-display font-extrabold tracking-tight whitespace-nowrap shrink-0 auth-text-legible"
+            style={{ fontSize: '24px' }}
+          >
+            <span className="text-white">Diadik</span>
+            <span className="text-cyan-300">asia</span>
+          </span>
         </div>
 
         {forgotMode ? (
-          <form onSubmit={handleResetSubmit} className="mt-6">
-            <h1 className="text-xl font-bold text-slate-900">
+          <form onSubmit={handleResetSubmit} className="mt-5">
+            <h1 className="text-2xl font-extrabold text-white auth-text-legible">
               {recoveryLinkMode ? 'Set a new password' : 'Reset your password'}
             </h1>
-            <p className="text-sm text-slate-600 mt-1">
+            <p className="text-sm font-bold text-white auth-text-legible mt-1">
               {recoveryLinkMode
                 ? 'Choose a new password for your Diadikasia account.'
                 : otpStep
@@ -325,7 +367,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
               <>
                 <label
                   htmlFor="reset-link-new-password"
-                  className="block text-xs font-semibold text-slate-700 mt-5 mb-1.5"
+                  className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-5 mb-1.5"
                 >
                   New password
                 </label>
@@ -337,14 +379,14 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword((prev) => !prev)}
                     aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                     aria-pressed={showNewPassword}
-                    className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                    className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-white hover:text-cyan-200 focus:outline-none focus:text-cyan-300"
                   >
                     {showNewPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -358,7 +400,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
               <>
                 <label
                   htmlFor="reset-email"
-                  className="block text-xs font-semibold text-slate-700 mt-5 mb-1.5"
+                  className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-5 mb-1.5"
                 >
                   Email
                 </label>
@@ -368,14 +410,14 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                 />
 
                 {otpStep && isSupabaseConfigured && (
                   <>
                     <label
                       htmlFor="reset-otp"
-                      className="block text-xs font-semibold text-slate-700 mt-4 mb-1.5"
+                      className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-4 mb-1.5"
                     >
                       Recovery code
                     </label>
@@ -386,12 +428,12 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
                       placeholder="6-digit code"
-                      className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                     />
 
                     <label
                       htmlFor="reset-new-password"
-                      className="block text-xs font-semibold text-slate-700 mt-4 mb-1.5"
+                      className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-4 mb-1.5"
                     >
                       New password
                     </label>
@@ -403,7 +445,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                       />
                       <button
                         type="button"
@@ -412,7 +454,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                           showNewPassword ? 'Hide password' : 'Show password'
                         }
                         aria-pressed={showNewPassword}
-                        className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                        className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-white hover:text-cyan-200 focus:outline-none focus:text-cyan-300"
                       >
                         {showNewPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -428,7 +470,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
 
             {infoMsg && (
               <p
-                className="text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mt-3"
+                className="text-xs font-bold text-cyan-100 bg-cyan-950/75 border border-cyan-300/50 rounded-xl px-3 py-2 mt-3"
                 role="status"
               >
                 {infoMsg}
@@ -436,7 +478,10 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
             )}
 
             {error && (
-              <p className="text-xs font-medium text-red-700 mt-2" role="alert">
+              <p
+                className="text-xs font-bold text-rose-100 bg-rose-950/80 border border-rose-300/50 rounded-xl px-3 py-2 mt-2.5"
+                role="alert"
+              >
                 {error}
               </p>
             )}
@@ -444,7 +489,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full mt-5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold rounded-xl py-3 min-h-[46px] text-sm transition-colors"
+              className="w-full mt-5 bg-gradient-to-r from-[#1e5fb4] to-[#19a9b8] hover:brightness-110 active:brightness-95 disabled:opacity-60 text-white font-extrabold rounded-xl py-3 min-h-[46px] text-sm shadow-lg border border-white/30 transition-all"
             >
               {isSubmitting
                 ? 'Please wait…'
@@ -464,7 +509,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   setError('');
                   setInfoMsg('');
                 }}
-                className="text-sm font-semibold text-teal-600 hover:text-teal-700 py-2"
+                className="text-sm font-extrabold text-cyan-200 hover:text-white auth-text-legible py-2"
               >
                 Back to sign in
               </button>
@@ -476,7 +521,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     setOtpStep(true);
                     setError('');
                   }}
-                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 py-2"
+                  className="text-xs font-extrabold text-white hover:text-cyan-200 auth-text-legible py-2"
                 >
                   I have a code
                 </button>
@@ -484,20 +529,20 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
             </div>
           </form>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-6">
-            <h1 className="text-xl font-bold text-slate-900">
+          <form onSubmit={handleSubmit} className="mt-5">
+            <h1 className="text-2xl font-extrabold text-white auth-text-legible">
               {signupOtpStep
                 ? 'Confirm your email'
                 : authMode === 'up'
                 ? 'Create your account'
                 : 'Welcome back'}
             </h1>
-            <p className="text-sm text-slate-600 mt-1">
+            <p className="text-sm font-bold text-white auth-text-legible mt-1">
               Learn clinical procedures from instructors across Africa, Europe
               and Asia.
             </p>
 
-            <div className="grid grid-cols-2 bg-slate-100 rounded-xl p-1 gap-1 mt-5">
+            <div className="grid grid-cols-2 bg-slate-950/25 border-2 border-white/45 rounded-xl p-1 gap-1 mt-5">
               <button
                 type="button"
                 onClick={() => {
@@ -508,10 +553,10 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   setError('');
                   setInfoMsg('');
                 }}
-                className={`py-2 rounded-lg text-sm font-semibold transition-colors min-h-[40px] ${
+                className={`py-2 rounded-lg text-sm transition-colors min-h-[40px] auth-text-legible ${
                   authMode === 'in' && !signupOtpStep
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-slate-950/45 border border-white/60 text-white font-extrabold'
+                    : 'text-white font-bold hover:bg-white/10'
                 }`}
               >
                 Sign in
@@ -526,10 +571,10 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   setError('');
                   setInfoMsg('');
                 }}
-                className={`py-2 rounded-lg text-sm font-semibold transition-colors min-h-[40px] ${
+                className={`py-2 rounded-lg text-sm transition-colors min-h-[40px] auth-text-legible ${
                   authMode === 'up' || signupOtpStep
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-slate-950/45 border border-white/60 text-white font-extrabold'
+                    : 'text-white font-bold hover:bg-white/10'
                 }`}
               >
                 Create account
@@ -538,13 +583,13 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
 
             {signupOtpStep ? (
               <div>
-                <p className="text-xs text-slate-600 mt-4">
+                <p className="text-xs font-bold text-white auth-text-legible mt-4">
                   Open the confirmation link in your email to activate your
                   account and continue automatically.
                 </p>
                 <label
                   htmlFor="signup-otp"
-                  className="block text-xs font-semibold text-slate-700 mt-3 mb-1.5"
+                  className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-3 mb-1.5"
                 >
                   Verification code (optional)
                 </label>
@@ -555,7 +600,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   value={signupOtpCode}
                   onChange={(e) => setSignupOtpCode(e.target.value)}
                   placeholder="6-digit code (if provided)"
-                  className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                 />
               </div>
             ) : (
@@ -564,7 +609,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   <div>
                     <label
                       htmlFor="auth-name"
-                      className="block text-xs font-semibold text-slate-700 mt-4 mb-1.5"
+                      className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-4 mb-1.5"
                     >
                       Full name
                     </label>
@@ -575,7 +620,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g. Chidi Okafor"
-                      className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                     />
                   </div>
                 )}
@@ -583,7 +628,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="block text-xs font-semibold text-slate-700 mt-4 mb-1.5"
+                    className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-4 mb-1.5"
                   >
                     Email
                   </label>
@@ -594,14 +639,14 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="auth-password"
-                    className="block text-xs font-semibold text-slate-700 mt-4 mb-1.5"
+                    className="block text-xs font-extrabold tracking-wide text-white auth-text-legible mt-4 mb-1.5"
                   >
                     Password
                   </label>
@@ -615,7 +660,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full border border-slate-300 bg-white rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      className="auth-glass-input w-full border-2 border-white/65 bg-slate-950/20 text-white font-bold placeholder:text-white/80 rounded-xl pl-3.5 pr-11 py-2.5 min-h-[44px] text-sm focus:outline-none focus:bg-slate-950/40 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/60"
                     />
                     <button
                       type="button"
@@ -624,7 +669,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                         showPassword ? 'Hide password' : 'Show password'
                       }
                       aria-pressed={showPassword}
-                      className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 hover:text-slate-700 focus:outline-none focus:text-teal-600"
+                      className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-white hover:text-cyan-200 focus:outline-none focus:text-cyan-300"
                     >
                       {showPassword ? (
                         <EyeOff className="w-4 h-4" />
@@ -636,7 +681,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                 </div>
 
                 {authMode === 'up' && (
-                  <p className="text-xs text-slate-500 mt-3">
+                  <p className="text-xs font-bold text-white auth-text-legible mt-3">
                     All new accounts start as a normal learner profile. Clinical
                     instructors can apply for verification inside Profile after
                     signing in.
@@ -647,7 +692,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
 
             {infoMsg && (
               <p
-                className="text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mt-3"
+                className="text-xs font-bold text-cyan-100 bg-cyan-950/75 border border-cyan-300/50 rounded-xl px-3 py-2 mt-3"
                 role="status"
               >
                 {infoMsg}
@@ -655,7 +700,10 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
             )}
 
             {error && (
-              <p className="text-xs font-medium text-red-700 mt-2.5" role="alert">
+              <p
+                className="text-xs font-bold text-rose-100 bg-rose-950/80 border border-rose-300/50 rounded-xl px-3 py-2 mt-2.5"
+                role="alert"
+              >
                 {error}
               </p>
             )}
@@ -663,7 +711,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full mt-5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold rounded-xl py-3 min-h-[46px] text-sm transition-colors"
+              className="w-full mt-5 bg-gradient-to-r from-[#1e5fb4] to-[#19a9b8] hover:brightness-110 active:brightness-95 disabled:opacity-60 text-white font-extrabold rounded-xl py-3 min-h-[46px] text-sm shadow-lg border border-white/30 transition-all"
             >
               {isSubmitting
                 ? 'Please wait…'
@@ -685,7 +733,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     setError('');
                     setInfoMsg('');
                   }}
-                  className="text-sm font-semibold text-teal-600 hover:text-teal-700 py-2"
+                  className="text-sm font-extrabold text-cyan-200 hover:text-white auth-text-legible py-2"
                 >
                   Already confirmed via link? Sign in
                 </button>
@@ -693,7 +741,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleResendSignupOtp}
-                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 disabled:opacity-50 py-2"
+                  className="text-xs font-extrabold text-white hover:text-cyan-200 auth-text-legible disabled:opacity-50 py-2"
                 >
                   Resend confirmation email
                 </button>
@@ -709,7 +757,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                     setError('');
                     setInfoMsg('');
                   }}
-                  className="mt-2.5 text-sm font-semibold text-teal-600 hover:text-teal-700 py-2"
+                  className="mt-2.5 text-sm font-extrabold text-cyan-200 hover:text-white auth-text-legible py-2"
                 >
                   Forgot password?
                 </button>

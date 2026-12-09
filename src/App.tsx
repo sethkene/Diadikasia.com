@@ -8,6 +8,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { AuthMediaBackground } from './components/AuthMediaBackground';
 import { BottomSheets } from './components/BottomSheets';
 import { BrandMark, BrandWordmark } from './components/BrandLogo';
 import { ContributeModal } from './components/ContributeModal';
@@ -18,6 +19,7 @@ import { ProcedureDetailModal } from './components/ProcedureDetailModal';
 import { ProfileView, type AdminSection } from './components/ProfileView';
 import { ReelsView } from './components/ReelsView';
 import { ReviewQueueModal } from './components/ReviewQueueModal';
+import { Splash } from './components/Splash';
 import { SplashAuth, type AuthNotice } from './components/SplashAuth';
 import {
   CATEGORIES,
@@ -213,7 +215,27 @@ const STORAGE_KEYS = {
   chats: 'diadikasia_chats_v1',
   unreadCounts: 'diadikasia_unread_v1',
   notifications: 'diadikasia_notifs_v1',
+  hasAccount: 'diadikasia_has_account_v1',
 };
+
+function hasKnownAccountOnDevice(): boolean {
+  try {
+    if (localStorage.getItem(STORAGE_KEYS.hasAccount) === '1') return true;
+    if (localStorage.getItem('diadikasia_sb_auth_v1')) return true;
+    if (localStorage.getItem(STORAGE_KEYS.user)) return true;
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
+function markKnownAccountOnDevice(): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.hasAccount, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function readStored<T>(key: string, fallback: T): T {
   try {
@@ -238,8 +260,18 @@ export default function App() {
     isSupabaseConfigured ? [] : readStored(STORAGE_KEYS.reports, INITIAL_REPORTS),
   );
 
-  const [screen, setScreen] = useState<ScreenMode>('splash');
-  const [authMode, setAuthMode] = useState<AuthMode>('in');
+  const [screen, setScreen] = useState<ScreenMode>('auth');
+  const [authMode, setAuthMode] = useState<AuthMode>(() =>
+    hasKnownAccountOnDevice() ? 'in' : 'up',
+  );
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [splashFadingOut, setSplashFadingOut] = useState<boolean>(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(false);
+  const [startupReady, setStartupReady] = useState<boolean>(
+    !isSupabaseConfigured,
+  );
+  const [authBgMounted, setAuthBgMounted] = useState<boolean>(false);
+  const [authBgFadingOut, setAuthBgFadingOut] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<AuthNotice | undefined>(
     undefined,
   );
@@ -1005,6 +1037,7 @@ export default function App() {
 
   const backStateRef = useRef({
     screen,
+    showSplash,
     sheet,
     reviewQueueOpen,
     contributeOpen,
@@ -1016,6 +1049,7 @@ export default function App() {
   });
   backStateRef.current = {
     screen,
+    showSplash,
     sheet,
     reviewQueueOpen,
     contributeOpen,
@@ -1027,13 +1061,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    void initNativeShell(screen === 'app');
-  }, [screen]);
+    void initNativeShell(screen === 'app' && !showSplash);
+  }, [screen, showSplash]);
 
   useEffect(() => {
     return registerAndroidBackHandler(() => {
       const s = backStateRef.current;
-      if (s.screen !== 'app') return false;
+      if (s.showSplash || s.screen !== 'app') return false;
       if (s.sheet) {
         setSheet(null);
         return true;
@@ -1088,6 +1122,7 @@ export default function App() {
       }
       setUser({ email: '', name: '', role: 'learner' });
       setScreen((prev) => (prev === 'app' ? 'auth' : prev));
+      setStartupReady(true);
       return;
     }
 
@@ -1170,6 +1205,7 @@ export default function App() {
       lastProfileRefreshRef.current = Date.now();
       if (!active) return;
 
+      markKnownAccountOnDevice();
       setUser(resolvedProfile);
       if (typeof resolvedProfile.sharePracticePopups === 'boolean') {
         setShareEnabled(resolvedProfile.sharePracticePopups);
@@ -1177,6 +1213,9 @@ export default function App() {
       setAuthNotice(undefined);
       setScreen('app');
       await syncRoleScopedData(resolvedProfile);
+      if (active) {
+        setStartupReady(true);
+      }
     };
 
     const applyAuthenticatedProfile = async (sessionUser: {
@@ -1239,13 +1278,16 @@ export default function App() {
       if (callback.handled) {
         if (callback.error) {
           clearSessionState({ error: callback.error }, true);
+          setStartupReady(true);
         } else if (callback.recovery) {
           recoveryModeRef.current = true;
+          markKnownAccountOnDevice();
           setAuthNotice({
             recoverySession: true,
             info: 'Reset link verified. Choose a new password to continue.',
           });
           setScreen('auth');
+          setStartupReady(true);
         } else if (callback.verified && callback.user) {
           appliedAuthUserIdRef.current = callback.user.id || null;
           await commitAuthenticatedProfile(callback.user);
@@ -1261,11 +1303,13 @@ export default function App() {
 
           if (event === 'PASSWORD_RECOVERY') {
             recoveryModeRef.current = true;
+            markKnownAccountOnDevice();
             setAuthNotice({
               recoverySession: true,
               info: 'Reset link verified. Choose a new password to continue.',
             });
             setScreen('auth');
+            setStartupReady(true);
             return;
           }
 
@@ -1285,6 +1329,9 @@ export default function App() {
             if (!session?.user) {
               if (event === 'INITIAL_SESSION') {
                 clearSessionState(undefined, false);
+                setAuthMode(hasKnownAccountOnDevice() ? 'in' : 'up');
+                setScreen('auth');
+                setStartupReady(true);
               }
               return;
             }
@@ -1297,10 +1344,12 @@ export default function App() {
                 },
                 true,
               );
+              setStartupReady(true);
               return;
             }
 
             if (recoveryModeRef.current) {
+              setStartupReady(true);
               return;
             }
 
@@ -1314,10 +1363,13 @@ export default function App() {
               appliedAuthUserIdRef.current === session.user.id
             ) {
               setScreen('app');
+              setStartupReady(true);
               return;
             }
 
-            void applyAuthenticatedProfile(session.user);
+            void applyAuthenticatedProfile(session.user).finally(() => {
+              if (active) setStartupReady(true);
+            });
           }
         },
       );
@@ -1332,6 +1384,7 @@ export default function App() {
     void initAuth().catch(() => {
       if (!active) return;
       clearSessionState(undefined, false);
+      setStartupReady(true);
     });
 
     return () => {
@@ -1821,16 +1874,54 @@ export default function App() {
     applyLikedBaseline,
   ]);
 
+  // Keep Splash visible for at least 3.2s, and longer if startup loading is still in progress
   useEffect(() => {
-    if (screen !== 'splash') return;
     const t = window.setTimeout(() => {
-      setScreen((prev) => (prev === 'splash' ? 'auth' : prev));
-    }, 2400);
+      setSplashMinElapsed(true);
+    }, 3200);
     return () => window.clearTimeout(t);
-  }, [screen]);
+  }, []);
+
+  // Safety fallback so Splash never stalls indefinitely if offline
+  useEffect(() => {
+    if (startupReady) return;
+    const t = window.setTimeout(() => {
+      setStartupReady(true);
+    }, 12000);
+    return () => window.clearTimeout(t);
+  }, [startupReady]);
+
+  // Fade Splash out over 0.3s once both minimum duration and loading are complete
+  useEffect(() => {
+    if (!showSplash || !splashMinElapsed || !startupReady) return;
+    setSplashFadingOut(true);
+    const t = window.setTimeout(() => {
+      setShowSplash(false);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [showSplash, splashMinElapsed, startupReady]);
+
+  // Keep animated auth background running across Login/Create Account/Reset,
+  // then fade out (0.4s) and unmount completely once signed in.
+  useEffect(() => {
+    if (!startupReady) return;
+    if (screen !== 'app') {
+      setAuthBgMounted(true);
+      setAuthBgFadingOut(false);
+      return;
+    }
+    if (!authBgMounted) return;
+    setAuthBgFadingOut(true);
+    const t = window.setTimeout(() => {
+      setAuthBgMounted(false);
+      setAuthBgFadingOut(false);
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [screen, startupReady, authBgMounted]);
 
   const handleAuthenticate = (profile: UserProfile, isNewAccount: boolean) => {
     recoveryModeRef.current = false;
+    markKnownAccountOnDevice();
     setAuthNotice(undefined);
     if (profile.id) {
       appliedAuthUserIdRef.current = profile.id;
@@ -4419,6 +4510,8 @@ export default function App() {
   if (screen !== 'app') {
     return (
       <>
+        {showSplash && <Splash fadingOut={splashFadingOut} />}
+        {authBgMounted && <AuthMediaBackground fadingOut={authBgFadingOut} />}
         <SplashAuth
           screen={screen}
           authMode={authMode}
@@ -4641,7 +4734,14 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <>
+      {showSplash && <Splash fadingOut={splashFadingOut} />}
+      {authBgMounted && <AuthMediaBackground fadingOut={authBgFadingOut} />}
+      <div
+        className={`relative z-10 min-h-screen bg-slate-50 flex flex-col${
+          authBgFadingOut ? ' auth-app-enter' : ''
+        }`}
+      >
       {/* Top Bar */}
       <header className="sticky top-0 z-20 bg-slate-900 text-white border-b border-slate-800 pt-[env(safe-area-inset-top,0px)]">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-4 sm:gap-8">
@@ -5092,5 +5192,6 @@ export default function App() {
         {toastMsg}
       </div>
     </div>
+    </>
   );
 }

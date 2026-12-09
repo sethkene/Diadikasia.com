@@ -90,6 +90,219 @@
   animation: sp 5s linear infinite;
 }
 
+.splash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 9999;
+  transition: opacity 0.3s ease;
+}
+.splash.splash-fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+.splash .logo {
+  width: 140px;
+  height: 181px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  overflow: visible;
+  opacity: 0;
+  animation: lift 0.6s 1.3s forwards;
+}
+.splash .logo * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.splash .steth {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 0.9s 1.7s ease forwards;
+}
+.splash .heart {
+  opacity: 0;
+  animation: pop 0.45s 2.3s forwards, beat 1.1s 2.8s infinite;
+}
+.splash .cross {
+  opacity: 0;
+  animation: pop 0.4s 1.6s forwards;
+}
+.splash .ecg {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 80px;
+  margin-top: -40px;
+  z-index: 1;
+  animation: out 0.5s 1.4s forwards;
+}
+.splash .ecg path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 1.3s 0.1s ease-in forwards;
+}
+.splash .rg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170px;
+  height: 170px;
+  margin: -85px 0 0 -85px;
+  border-radius: 50%;
+  border: 2px solid #1a9db3;
+  opacity: 0;
+  animation: ring 1.8s 2.5s infinite;
+}
+.splash .rg + .rg {
+  animation-delay: 3.4s;
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes lift {
+  from {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop {
+  0% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  15% {
+    transform: scale(1.2);
+  }
+  30% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.12);
+  }
+  60% {
+    transform: scale(1);
+  }
+}
+@keyframes ring {
+  from {
+    opacity: 0.5;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+/* Auth real-footage animated background & frosted-glass card */
+.auth-bg-root {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background: #0a2238;
+  opacity: 1;
+  transition: opacity 0.4s ease;
+}
+.auth-bg-root.auth-bg-fade-out {
+  opacity: 0;
+}
+.auth-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 1.2s ease-in-out;
+}
+.auth-bg-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 1.2s ease-in-out;
+  will-change: transform, opacity;
+}
+.auth-bg-photo-active {
+  animation: authBgSlowZoom 10s linear forwards;
+}
+.auth-bg-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    160deg,
+    rgba(10, 34, 56, 0.32),
+    rgba(14, 120, 140, 0.2)
+  );
+}
+.auth-glass-card {
+  background: transparent;
+  border-radius: 20px;
+}
+.auth-text-legible {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+.auth-glass-input:-webkit-autofill,
+.auth-glass-input:-webkit-autofill:hover,
+.auth-glass-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff;
+  -webkit-box-shadow: 0 0 0 1000px rgba(8, 28, 48, 0.7) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+@keyframes authBgSlowZoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+@keyframes authAppEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.auth-app-enter {
+  animation: authAppEnter 0.4s ease forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -98,5 +311,29 @@
   }
   .animate-sp {
     animation: none;
+  }
+  .auth-bg-photo-active {
+    animation: none !important;
+    transform: none !important;
+  }
+  .auth-app-enter {
+    animation: none !important;
+  }
+  .splash .logo,
+  .splash .cross,
+  .splash .heart {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+  .splash .steth {
+    stroke-dashoffset: 0 !important;
+    animation: none !important;
+  }
+  .splash .ecg,
+  .splash .ecg path,
+  .splash .rg {
+    opacity: 0 !important;
+    animation: none !important;
   }
 }
