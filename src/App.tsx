@@ -43,6 +43,7 @@ import {
 import type {
   AuthMode,
   ChatMessage,
+  ChatReplyRef,
   CommentItem,
   ContributeForm,
   DetailTab,
@@ -4150,15 +4151,24 @@ export default function App() {
   const handleSendMessage = async (
     friendName: string,
     text: string,
+    replyTo?: ChatReplyRef,
   ): Promise<boolean> => {
     const friend = friends.find((f) => f.name === friendName);
 
     if (!isSupabaseConfigured) {
+      const localId = Date.now();
       setChats((prev) => ({
         ...prev,
         [friendName]: [
           ...(prev[friendName] || []),
-          { me: true, type: 'text', text },
+          {
+            id: localId,
+            me: true,
+            type: 'text',
+            text,
+            ...(replyTo ? { replyTo } : {}),
+            createdAt: new Date().toISOString(),
+          },
         ],
       }));
 
@@ -4168,7 +4178,13 @@ export default function App() {
             ...prev,
             [friendName]: [
               ...(prev[friendName] || []),
-              { me: false, type: 'text', text: 'Got it, thanks.' },
+              {
+                id: Date.now(),
+                me: false,
+                type: 'text',
+                text: 'Got it, thanks.',
+                createdAt: new Date().toISOString(),
+              },
             ],
           }));
         }, 1500);
@@ -4188,6 +4204,7 @@ export default function App() {
         recipientId: friend.id,
         msgType: 'text',
         body: text,
+        replyTo,
       });
       if (error || !message) {
         showToast(error || 'Unable to send message.');
@@ -5210,6 +5227,8 @@ export default function App() {
             onOpenProfile={(personName, authorId) =>
               setSheet({ kind: 'profile', by: personName, authorId })
             }
+            currentUserId={user.id}
+            currentUserName={user.name}
             isAdministrativeAccount={isAdministrativeRole(user.role)}
           />
         )}

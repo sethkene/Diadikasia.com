@@ -162,6 +162,13 @@ export interface FriendRequestItem {
   createdAt: string;
 }
 
+export interface ChatReplyRef {
+  messageId?: number;
+  senderId?: string;
+  senderName: string;
+  text: string;
+}
+
 export type ChatMessage =
   | {
       id?: number;
@@ -172,6 +179,7 @@ export type ChatMessage =
       me: boolean;
       type: 'text';
       text: string;
+      replyTo?: ChatReplyRef;
     }
   | {
       id?: number;

@@ -3,7 +3,87 @@ import {
   supabase,
   supabaseConfigError,
 } from '../lib/supabase';
-import type { ChatMessage, Friend } from '../types';
+import type { ChatMessage, ChatReplyRef, Friend } from '../types';
+
+const REPLY_META_PREFIX = 'reply:v1:';
+const MAX_REPLY_SENDER_LEN = 60;
+const MAX_REPLY_PREVIEW_LEN = 160;
+
+function sanitizeSingleLine(raw: string, maxLen: number): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+export function serializeReplyMetadata(
+  replyTo?: ChatReplyRef,
+): string | null {
+  if (!replyTo) return null;
+  const preview = sanitizeSingleLine(replyTo.text || '', MAX_REPLY_PREVIEW_LEN);
+  if (!preview) return null;
+  const senderName = sanitizeSingleLine(
+    replyTo.senderName || 'Message',
+    MAX_REPLY_SENDER_LEN,
+  );
+  const payload: {
+    id?: number;
+    sid?: string;
+    name: string;
+    preview: string;
+  } = {
+    name: senderName,
+    preview,
+  };
+  if (typeof replyTo.messageId === 'number' && Number.isFinite(replyTo.messageId)) {
+    payload.id = replyTo.messageId;
+  }
+  if (isValidUuid(replyTo.senderId)) {
+    payload.sid = replyTo.senderId;
+  }
+  return `${REPLY_META_PREFIX}${JSON.stringify(payload)}`;
+}
+
+export function parseReplyMetadata(
+  raw: string | null | undefined,
+): ChatReplyRef | undefined {
+  if (!raw || typeof raw !== 'string' || !raw.startsWith(REPLY_META_PREFIX)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw.slice(REPLY_META_PREFIX.length)) as {
+      id?: unknown;
+      sid?: unknown;
+      name?: unknown;
+      preview?: unknown;
+    };
+    if (!parsed || typeof parsed !== 'object') return undefined;
+    const preview =
+      typeof parsed.preview === 'string'
+        ? sanitizeSingleLine(parsed.preview, MAX_REPLY_PREVIEW_LEN)
+        : '';
+    if (!preview) return undefined;
+    const senderName =
+      typeof parsed.name === 'string' && parsed.name.trim()
+        ? sanitizeSingleLine(parsed.name, MAX_REPLY_SENDER_LEN)
+        : 'Message';
+    const messageId =
+      typeof parsed.id === 'number' && Number.isFinite(parsed.id)
+        ? parsed.id
+        : undefined;
+    const senderId =
+      typeof parsed.sid === 'string' && isValidUuid(parsed.sid)
+        ? parsed.sid
+        : undefined;
+    return {
+      messageId,
+      senderId,
+      senderName,
+      text: preview,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,10 +123,12 @@ export function mapChatRowToMessage(
   };
 
   if (row.msg_type === 'text') {
+    const replyTo = parseReplyMetadata(row.scheduled_for);
     return {
       ...base,
       type: 'text',
       text: row.body ?? '',
+      ...(replyTo ? { replyTo } : {}),
     };
   }
 
@@ -202,6 +284,7 @@ export interface SendChatMessageInput {
   procedureId?: number;
   reelId?: number;
   scheduledFor?: string;
+  replyTo?: ChatReplyRef;
 }
 
 export async function sendChatMessageInSupabase(
@@ -243,7 +326,11 @@ export async function sendChatMessageInSupabase(
         : null,
     reel_id: input.msgType === 'post' ? input.reelId ?? null : null,
     scheduled_for:
-      input.msgType === 'invite' ? input.scheduledFor || null : null,
+      input.msgType === 'invite'
+        ? input.scheduledFor || null
+        : input.msgType === 'text'
+        ? serializeReplyMetadata(input.replyTo)
+        : null,
     invite_status: input.msgType === 'invite' ? ('pending' as const) : null,
   };
 
