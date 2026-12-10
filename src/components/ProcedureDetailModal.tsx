@@ -15,9 +15,9 @@ import type { DetailTab, PracticeSession, ProcedureVideo } from '../types';
 import {
   formatCount,
   formatDaysAgo,
-  getInitials,
   getProcedureGradient,
 } from '../utils/format';
+import { UserAvatar } from './UserAvatar';
 
 interface ProcedureDetailModalProps {
   video: ProcedureVideo;
@@ -818,9 +818,11 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                 className="w-full bg-white border border-slate-200 hover:border-teal-400 rounded-2xl p-4 flex items-center justify-between gap-3.5 text-left transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-full bg-teal-600 text-white font-display font-bold flex items-center justify-center shrink-0">
-                    {getInitials(video.instructor)}
-                  </div>
+                  <UserAvatar
+                    name={video.instructor}
+                    userId={video.authorId}
+                    sizeClass="w-11 h-11 text-sm"
+                  />
                   <div className="min-w-0">
                     <div className="font-semibold text-sm text-slate-900 truncate">
                       {video.instructor}

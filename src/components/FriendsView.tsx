@@ -8,7 +8,7 @@ import type {
   ProcedureVideo,
   ReelPost,
 } from '../types';
-import { getInitials } from '../utils/format';
+import { UserAvatar } from './UserAvatar';
 
 function formatMessageTime(iso?: string): string {
   if (!iso) return '';
@@ -67,7 +67,7 @@ interface FriendsViewProps {
   ) => Promise<boolean> | boolean | void;
   onOpenStudyInvite: () => void;
   onSendReminder: (friendName: string, messageIndex: number) => void;
-  onOpenProfile: (name: string) => void;
+  onOpenProfile: (name: string, authorId?: string) => void;
   isAdministrativeAccount?: boolean;
 }
 
@@ -321,25 +321,42 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
         <button
           type="button"
-          onClick={() => onOpenProfile(friend.name)}
-          className="min-w-0 flex-1 lg:flex-initial text-left group"
+          onClick={() => onOpenProfile(friend.name, friend.id)}
+          className="min-w-0 flex-1 lg:flex-initial flex items-center gap-2.5 text-left group"
         >
-          <div className="font-display font-bold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
-            {friend.name}
-          </div>
-          {(friend.online || friend.lastSeen || friend.role) && (
-            <div
-              className={`text-xs ${
-                friend.online ? 'text-emerald-600 font-medium' : 'text-slate-500'
-              }`}
-            >
-              {friend.online
-                ? 'Online'
-                : friend.lastSeen
-                ? `Last seen ${friend.lastSeen}`
-                : friend.role}
+          <UserAvatar
+            name={friend.name}
+            userId={friend.id}
+            avatarUrl={friend.avatarUrl}
+            sizeClass="w-9 h-9 text-xs"
+          >
+            {(friend.online || friend.lastSeen) && (
+              <span
+                title={friend.online ? 'Online' : 'Offline'}
+                className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                  friend.online ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+            )}
+          </UserAvatar>
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+              {friend.name}
             </div>
-          )}
+            {(friend.online || friend.lastSeen || friend.role) && (
+              <div
+                className={`text-xs truncate ${
+                  friend.online ? 'text-emerald-600 font-medium' : 'text-slate-500'
+                }`}
+              >
+                {friend.online
+                  ? 'Online'
+                  : friend.lastSeen
+                  ? `Last seen ${friend.lastSeen}`
+                  : friend.role}
+              </div>
+            )}
+          </div>
         </button>
 
         <button
@@ -479,17 +496,25 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenProfile(person.name)}
-                        className="min-w-0 text-left group"
+                        onClick={() => onOpenProfile(person.name, person.id)}
+                        className="min-w-0 flex items-center gap-2.5 text-left group"
                       >
-                        <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
-                          {person.name}
-                        </div>
-                        {person.role && (
-                          <div className="text-xs text-slate-500 truncate">
-                            {person.role}
+                        <UserAvatar
+                          name={person.name}
+                          userId={person.id}
+                          avatarUrl={person.avatarUrl}
+                          sizeClass="w-10 h-10 text-xs"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                            {person.name}
                           </div>
-                        )}
+                          {person.role && (
+                            <div className="text-xs text-slate-500 truncate">
+                              {person.role}
+                            </div>
+                          )}
+                        </div>
                       </button>
 
                       {incomingReq && onAcceptRequest && onDeclineRequest ? (
@@ -563,17 +588,25 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => onOpenProfile(req.name)}
-                      className="min-w-0 text-left group"
+                      onClick={() => onOpenProfile(req.name, req.userId)}
+                      className="min-w-0 flex items-center gap-2.5 text-left group"
                     >
-                      <div className="font-semibold text-xs text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
-                        {req.name}
-                      </div>
-                      {req.role && (
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {req.role}
+                      <UserAvatar
+                        name={req.name}
+                        userId={req.userId}
+                        avatarUrl={req.avatarUrl}
+                        sizeClass="w-9 h-9 text-xs"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-xs text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                          {req.name}
                         </div>
-                      )}
+                        {req.role && (
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {req.role}
+                          </div>
+                        )}
+                      </div>
                     </button>
                     {onCancelRequest && (
                       <button
@@ -617,17 +650,25 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => onOpenProfile(req.name)}
-                      className="min-w-0 text-left group"
+                      onClick={() => onOpenProfile(req.name, req.userId)}
+                      className="min-w-0 flex items-center gap-2.5 text-left group"
                     >
-                      <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
-                        {req.name}
-                      </div>
-                      {req.role && (
-                        <div className="text-xs text-slate-500 truncate">
-                          {req.role}
+                      <UserAvatar
+                        name={req.name}
+                        userId={req.userId}
+                        avatarUrl={req.avatarUrl}
+                        sizeClass="w-10 h-10 text-xs"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                          {req.name}
                         </div>
-                      )}
+                        {req.role && (
+                          <div className="text-xs text-slate-500 truncate">
+                            {req.role}
+                          </div>
+                        )}
+                      </div>
                     </button>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {onAcceptRequest && (
@@ -729,8 +770,12 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <div className="relative w-11 h-11 rounded-full bg-teal-600 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-                      {getInitials(friend.name)}
+                    <UserAvatar
+                      name={friend.name}
+                      userId={friend.id}
+                      avatarUrl={friend.avatarUrl}
+                      sizeClass="w-11 h-11 text-sm"
+                    >
                       {(friend.online || friend.lastSeen) && (
                         <span
                           title={friend.online ? 'Online' : 'Offline'}
@@ -739,7 +784,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           }`}
                         />
                       )}
-                    </div>
+                    </UserAvatar>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="font-semibold text-sm text-slate-900 truncate">

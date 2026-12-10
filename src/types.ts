@@ -19,6 +19,7 @@ export interface UserProfile {
   email: string;
   name: string;
   role: UserRole;
+  avatarUrl?: string;
   clinicalTitle?: string;
   qualifications?: string;
   youtubeHandle?: string;
@@ -132,6 +133,7 @@ export interface Friend {
   id?: string;
   friendshipId?: number;
   name: string;
+  avatarUrl?: string;
   online: boolean;
   lastSeen?: string;
   role: string;
@@ -141,6 +143,7 @@ export interface Friend {
 export interface PersonCandidate {
   id?: string;
   name: string;
+  avatarUrl?: string;
   role: string;
   qualifications?: string;
 }
@@ -151,6 +154,7 @@ export interface FriendRequestItem {
   addresseeId: string;
   userId: string;
   name: string;
+  avatarUrl?: string;
   role: string;
   qualifications?: string;
   direction: 'incoming' | 'outgoing';

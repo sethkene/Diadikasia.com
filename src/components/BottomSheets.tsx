@@ -22,13 +22,13 @@ import type {
 } from '../types';
 import {
   formatCount,
-  getInitials,
   getProcedureGradient,
 } from '../utils/format';
 import {
   resolveUserDisplayTitle,
   sanitizeReelRoleLabel,
 } from '../utils/clinicalTitle';
+import { UserAvatar } from './UserAvatar';
 
 interface BottomSheetsProps {
   sheet: SheetState | null;
@@ -371,12 +371,21 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
             }`
         : '';
 
+      const resolvedAvatarUrl =
+        account?.avatarUrl ||
+        (fallbackPerson && 'avatarUrl' in fallbackPerson
+          ? fallbackPerson.avatarUrl
+          : undefined);
+
       return (
         <div className="space-y-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-14 h-14 rounded-full bg-teal-600 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-              {getInitials(displayName)}
-            </div>
+            <UserAvatar
+              name={displayName}
+              userId={resolvedAuthorId}
+              avatarUrl={resolvedAvatarUrl}
+              sizeClass="w-14 h-14 text-lg"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-display font-bold text-base text-slate-900">
@@ -1142,17 +1151,24 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
             <div className="space-y-2">
               {friends.map((f) => (
                 <button
-                  key={f.name}
+                  key={f.id || f.name}
                   type="button"
                   onClick={() => onShareToFriend(f.name, postId)}
-                  className="w-full flex items-center gap-3 p-3 rounded-xl border border-slate-200 bg-white hover:border-teal-400 text-left text-sm font-semibold text-slate-900 min-h-[44px]"
+                  className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 text-left text-sm font-semibold text-slate-900 min-h-[44px]"
                 >
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full ${
-                      f.online ? 'bg-emerald-500' : 'bg-slate-300'
-                    }`}
-                  />
-                  <span>{f.name}</span>
+                  <UserAvatar
+                    name={f.name}
+                    userId={f.id}
+                    avatarUrl={f.avatarUrl}
+                    sizeClass="w-8 h-8 text-xs"
+                  >
+                    <span
+                      className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                        f.online ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                  </UserAvatar>
+                  <span className="truncate">{f.name}</span>
                 </button>
               ))}
             </div>

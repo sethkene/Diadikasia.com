@@ -25,10 +25,10 @@ import type {
 } from '../types';
 import {
   formatCount,
-  getInitials,
   getProcedureGradient,
 } from '../utils/format';
 import { sanitizeReelRoleLabel } from '../utils/clinicalTitle';
+import { UserAvatar } from './UserAvatar';
 
 interface ReelsViewProps {
   posts: ReelPost[];
@@ -1017,9 +1017,14 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                       onClick={() => onOpenProfile(post.by, post.authorId)}
                       aria-label={`View ${post.by}'s profile`}
                       title="View profile"
-                      className="w-11 h-11 rounded-full bg-teal-600 border-2 border-white hover:ring-2 hover:ring-teal-300 font-display font-bold text-xs flex items-center justify-center shadow-sm transition-shadow"
+                      className="rounded-full hover:ring-2 hover:ring-teal-300 transition-shadow"
                     >
-                      {getInitials(post.by)}
+                      <UserAvatar
+                        name={post.by}
+                        userId={post.authorId}
+                        sizeClass="w-11 h-11 text-xs"
+                        className="border-2 border-white rounded-full shadow-sm"
+                      />
                     </button>
 
                     <button

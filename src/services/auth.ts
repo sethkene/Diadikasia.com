@@ -5,6 +5,15 @@ import {
   supabaseConfigError,
 } from '../lib/supabase';
 import type { UserProfile, UserRole } from '../types';
+import {
+  AVATAR_BUCKET,
+  getAvatarStoragePath,
+  isValidAvatarUserId,
+  markAvatarRemoved,
+  markAvatarUploaded,
+  processAvatarImage,
+  validateAvatarFile,
+} from '../utils/avatar';
 import { sanitizeClinicalTitle } from '../utils/clinicalTitle';
 
 export const AUTH_EMAIL_REDIRECT_URL = 'https://diadikasia-com.ai.studio';
@@ -1056,6 +1065,78 @@ export async function signInWithOAuthProvider(
       finish({ error: 'Sign-in timed out. Please try again.' });
     }, 5 * 60 * 1000);
   });
+}
+
+export async function uploadMyAvatar(
+  userId: string | undefined,
+  file: File,
+): Promise<{ avatarUrl?: string; error?: string }> {
+  const validationError = validateAvatarFile(file);
+  if (validationError) {
+    return { error: validationError };
+  }
+
+  let processed: { blob: Blob; dataUrl: string };
+  try {
+    processed = await processAvatarImage(file);
+  } catch (err) {
+    return {
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to process profile photo.',
+    };
+  }
+
+  if (!isSupabaseConfigured || !supabase || !isValidAvatarUserId(userId)) {
+    return { avatarUrl: processed.dataUrl };
+  }
+
+  const storagePath = getAvatarStoragePath(userId);
+
+  // Remove any previous avatar object first so upload uses INSERT policy cleanly
+  await supabase.storage.from(AVATAR_BUCKET).remove([storagePath]);
+
+  const { error: uploadError } = await supabase.storage
+    .from(AVATAR_BUCKET)
+    .upload(storagePath, processed.blob, {
+      upsert: false,
+      contentType: 'image/jpeg',
+      cacheControl: '60',
+    });
+
+  if (uploadError) {
+    return { error: uploadError.message };
+  }
+
+  const { data: urlData } = supabase.storage
+    .from(AVATAR_BUCKET)
+    .getPublicUrl(storagePath);
+
+  const versionedUrl = `${urlData.publicUrl}?v=${Date.now()}`;
+  markAvatarUploaded(userId, versionedUrl);
+
+  return { avatarUrl: versionedUrl };
+}
+
+export async function removeMyAvatar(
+  userId: string | undefined,
+): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !isValidAvatarUserId(userId)) {
+    return {};
+  }
+
+  const storagePath = getAvatarStoragePath(userId);
+  const { error } = await supabase.storage
+    .from(AVATAR_BUCKET)
+    .remove([storagePath]);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  markAvatarRemoved(userId);
+  return {};
 }
 
 export async function signOutSupabase(): Promise<void> {

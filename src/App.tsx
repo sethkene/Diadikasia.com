@@ -95,10 +95,12 @@ import {
   fetchDirectoryProfiles,
   isEmailVerified,
   processAuthCallbackFromUrl,
+  removeMyAvatar,
   signOutSupabase,
   subscribeToMyProfileChanges,
   updateMyClinicalTitle,
   updateMySharePopupsPreference,
+  uploadMyAvatar,
 } from './services/auth';
 import {
   appointOrUpdateSubAdminRpc,
@@ -3735,6 +3737,44 @@ export default function App() {
     showToast('Feed preferences reset.');
   };
 
+  const handleUploadAvatar = async (
+    file: File,
+  ): Promise<{ error?: string }> => {
+    const { avatarUrl, error } = await uploadMyAvatar(user.id, file);
+    if (error || !avatarUrl) {
+      return { error: error || 'Unable to upload profile photo.' };
+    }
+    setUser((prev) => ({ ...prev, avatarUrl }));
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        (user.id && acc.id === user.id) ||
+        acc.email.toLowerCase() === user.email.toLowerCase()
+          ? { ...acc, avatarUrl }
+          : acc,
+      ),
+    );
+    showToast('Profile photo updated.');
+    return {};
+  };
+
+  const handleRemoveAvatar = async (): Promise<{ error?: string }> => {
+    const { error } = await removeMyAvatar(user.id);
+    if (error) {
+      return { error };
+    }
+    setUser((prev) => ({ ...prev, avatarUrl: undefined }));
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        (user.id && acc.id === user.id) ||
+        acc.email.toLowerCase() === user.email.toLowerCase()
+          ? { ...acc, avatarUrl: undefined }
+          : acc,
+      ),
+    );
+    showToast('Profile photo removed.');
+    return {};
+  };
+
   const handleUpdateClinicalTitle = async (
     rawTitle: string,
   ): Promise<{ error?: string }> => {
@@ -5167,8 +5207,8 @@ export default function App() {
               setSheet({ kind: 'invite' });
             }}
             onSendReminder={handleSendReminder}
-            onOpenProfile={(personName) =>
-              setSheet({ kind: 'profile', by: personName })
+            onOpenProfile={(personName, authorId) =>
+              setSheet({ kind: 'profile', by: personName, authorId })
             }
             isAdministrativeAccount={isAdministrativeRole(user.role)}
           />
@@ -5194,6 +5234,8 @@ export default function App() {
               }
             }}
             onUpdateClinicalTitle={handleUpdateClinicalTitle}
+            onUploadAvatar={handleUploadAvatar}
+            onRemoveAvatar={handleRemoveAvatar}
             onOpenApplyInstructor={() => setApplyModalOpen(true)}
             onApproveApplication={handleApproveApplication}
             onDeclineApplication={handleDeclineApplication}
@@ -5295,7 +5337,11 @@ export default function App() {
           practice={practiceSession}
           onPracticeAction={handlePracticeAction}
           onOpenInstructorProfile={(instructorName) =>
-            setSheet({ kind: 'profile', by: instructorName })
+            setSheet({
+              kind: 'profile',
+              by: instructorName,
+              authorId: openVideo.authorId,
+            })
           }
           shareEnabled={shareEnabled}
         />

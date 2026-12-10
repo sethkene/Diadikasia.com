@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
@@ -24,7 +25,10 @@ import type {
   SubmissionItem,
   UserProfile,
 } from '../types';
-import { getInitials } from '../utils/format';
+import {
+  resolveAvatarUrl,
+  subscribeAvatarRegistry,
+} from '../utils/avatar';
 import {
   CLINICAL_TITLE_SUGGESTIONS,
   MAX_CLINICAL_TITLE_LENGTH,
@@ -33,6 +37,7 @@ import {
 import { AdminFeedbackTab } from './AdminFeedbackTab';
 import { FeedbackCentreSection } from './FeedbackCentreSection';
 import { ProcedureCard } from './ProcedureCard';
+import { UserAvatar } from './UserAvatar';
 import { WebPushSettingsCard } from './WebPushSettingsCard';
 
 interface ProfileViewProps {
@@ -51,6 +56,8 @@ interface ProfileViewProps {
   onUpdateClinicalTitle?: (
     title: string,
   ) => Promise<{ error?: string } | void>;
+  onUploadAvatar?: (file: File) => Promise<{ error?: string } | void>;
+  onRemoveAvatar?: () => Promise<{ error?: string } | void>;
   onOpenApplyInstructor: () => void;
   onApproveApplication: (appId: number) => void;
   onDeclineApplication: (appId: number, note: string) => void;
@@ -141,6 +148,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   shareEnabled,
   onToggleShare,
   onUpdateClinicalTitle,
+  onUploadAvatar,
+  onRemoveAvatar,
   onOpenApplyInstructor,
   onApproveApplication,
   onDeclineApplication,
@@ -183,6 +192,157 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [titleDraft, setTitleDraft] = useState(user.clinicalTitle || '');
   const [titleSaving, setTitleSaving] = useState(false);
   const [titleError, setTitleError] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const [, setAvatarRegistryTick] = useState(0);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribeAvatarRegistry(() => {
+      setAvatarRegistryTick((t) => t + 1);
+    });
+  }, []);
+
+  const hasCurrentAvatar = Boolean(
+    resolveAvatarUrl({ userId: user.id, avatarUrl: user.avatarUrl }),
+  );
+
+  const handleAvatarFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUploadAvatar || avatarBusy) return;
+    setAvatarError('');
+    setAvatarBusy(true);
+    try {
+      const res = await onUploadAvatar(file);
+      if (res && res.error) {
+        setAvatarError(res.error);
+      }
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveAvatarClick = async () => {
+    if (!onRemoveAvatar || avatarBusy) return;
+    setAvatarError('');
+    setAvatarBusy(true);
+    try {
+      const res = await onRemoveAvatar();
+      if (res && res.error) {
+        setAvatarError(res.error);
+      }
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const renderEditableAvatar = (
+    bgClass = 'bg-teal-600 text-white',
+    sizeClass = 'w-14 h-14 text-lg',
+    darkSurface = false,
+  ) => (
+    <div className="relative shrink-0">
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        onChange={handleAvatarFileChange}
+        className="hidden"
+        aria-label="Upload profile picture"
+      />
+      <button
+        type="button"
+        disabled={!onUploadAvatar || avatarBusy}
+        onClick={() => avatarInputRef.current?.click()}
+        aria-label={
+          hasCurrentAvatar ? 'Change profile picture' : 'Add profile picture'
+        }
+        title={
+          hasCurrentAvatar ? 'Change profile picture' : 'Add profile picture'
+        }
+        className="group relative block rounded-full focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-70"
+      >
+        <UserAvatar
+          name={user.name}
+          userId={user.id}
+          avatarUrl={user.avatarUrl}
+          sizeClass={sizeClass}
+          bgClass={bgClass}
+          className="transition-opacity group-hover:opacity-90"
+        >
+          {onUploadAvatar && (
+            <span
+              className={`absolute -right-0.5 -bottom-0.5 w-6 h-6 rounded-full flex items-center justify-center shadow-xs border-2 ${
+                darkSurface
+                  ? 'bg-slate-800 border-slate-900 text-teal-300'
+                  : 'bg-white border-white text-teal-700 ring-1 ring-slate-200'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+            </span>
+          )}
+        </UserAvatar>
+      </button>
+    </div>
+  );
+
+  const renderAvatarActions = (darkSurface = false) => {
+    if (!onUploadAvatar && !onRemoveAvatar) return null;
+    return (
+      <div className="mt-1.5 space-y-1">
+        <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
+          {onUploadAvatar && (
+            <button
+              type="button"
+              disabled={avatarBusy}
+              onClick={() => avatarInputRef.current?.click()}
+              className={`inline-flex items-center gap-1 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                darkSurface
+                  ? 'text-teal-300 hover:text-teal-200'
+                  : 'text-teal-700 hover:text-teal-800'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>
+                {avatarBusy
+                  ? 'Saving photo…'
+                  : hasCurrentAvatar
+                  ? 'Change photo'
+                  : 'Add photo'}
+              </span>
+            </button>
+          )}
+          {hasCurrentAvatar && onRemoveAvatar && (
+            <button
+              type="button"
+              disabled={avatarBusy}
+              onClick={handleRemoveAvatarClick}
+              className={`text-xs font-semibold transition-colors disabled:opacity-60 ${
+                darkSurface
+                  ? 'text-slate-300 hover:text-rose-300'
+                  : 'text-slate-500 hover:text-red-700'
+              }`}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        {avatarError && (
+          <p
+            role="alert"
+            className={`text-xs font-medium ${
+              darkSurface ? 'text-rose-300' : 'text-red-600'
+            }`}
+          >
+            {avatarError}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     setTitleDraft(user.clinicalTitle || '');
@@ -384,10 +544,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center gap-3.5">
-            <div className="w-13 h-13 rounded-full bg-teal-600 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-              {getInitials(user.name)}
-            </div>
-            <div className="min-w-0">
+            {renderEditableAvatar()}
+            <div className="min-w-0 flex-1">
               <div className="font-display font-bold text-base text-slate-900 truncate">
                 {user.name}
               </div>
@@ -397,6 +555,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               )}
               <div className="text-xs text-slate-500 truncate">{user.email}</div>
+              {renderAvatarActions()}
             </div>
           </div>
 
@@ -597,10 +756,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="w-13 h-13 rounded-full bg-teal-600 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-                {getInitials(user.name)}
-              </div>
-              <div className="min-w-0">
+              {renderEditableAvatar()}
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-display font-bold text-base text-slate-900 truncate">
                     {user.name}
@@ -613,6 +770,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="text-xs text-slate-500 truncate">
                   {user.email}
                 </div>
+                {renderAvatarActions()}
               </div>
             </div>
 
@@ -737,10 +895,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="w-13 h-13 rounded-full bg-slate-900 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-                {getInitials(user.name)}
-              </div>
-              <div className="min-w-0">
+              {renderEditableAvatar('bg-slate-900 text-white')}
+              <div className="min-w-0 flex-1">
                 <div className="font-display font-bold text-base text-slate-900 truncate">
                   {user.name}
                 </div>
@@ -750,6 +906,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="text-xs text-slate-500 truncate">
                   {user.email}
                 </div>
+                {renderAvatarActions()}
               </div>
             </div>
 
@@ -881,19 +1038,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Supreme Admin Header Card */}
       <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-full bg-teal-500 text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-            <Shield className="w-6 h-6" />
-          </div>
+          {renderEditableAvatar('bg-teal-500 text-white', 'w-14 h-14 text-lg', true)}
           <div>
             <div className="font-display font-bold text-lg">{user.name}</div>
-            <div className="text-xs text-teal-300 font-semibold">
-              Supreme Admin Portal · Full platform control
+            <div className="text-xs text-teal-300 font-semibold inline-flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>Supreme Admin Portal · Full platform control</span>
             </div>
             <div className="text-xs text-slate-400 mt-0.5 tabular-nums">
               {approvedInstructors.length} verified instructors ·{' '}
               {pendingApps.length} pending applications · {subAdmins.length}{' '}
               sub-admins
             </div>
+            {renderAvatarActions(true)}
           </div>
         </div>
 
@@ -1093,9 +1250,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-11 h-11 rounded-full bg-teal-600 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-                            {getInitials(inst.name)}
-                          </div>
+                          <UserAvatar
+                            name={inst.name}
+                            userId={inst.id}
+                            avatarUrl={inst.avatarUrl}
+                            sizeClass="w-11 h-11 text-sm"
+                          />
                           <div className="min-w-0">
                             <div className="font-display font-bold text-sm text-slate-900 truncate flex items-center gap-1.5">
                               <span>{inst.name}</span>
@@ -1278,9 +1438,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-full bg-slate-900 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-                        {getInitials(staff.name)}
-                      </div>
+                      <UserAvatar
+                        name={staff.name}
+                        userId={staff.id}
+                        avatarUrl={staff.avatarUrl}
+                        sizeClass="w-11 h-11 text-sm"
+                        bgClass="bg-slate-900 text-white"
+                      />
                       <div className="min-w-0">
                         <div className="font-display font-bold text-sm text-slate-900 truncate">
                           {staff.name}
@@ -1509,9 +1673,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-full bg-slate-900 text-white font-display font-bold text-xs flex items-center justify-center shrink-0">
-                        {getInitials(acc.name)}
-                      </div>
+                      <UserAvatar
+                        name={acc.name}
+                        userId={acc.id}
+                        avatarUrl={acc.avatarUrl}
+                        sizeClass="w-10 h-10 text-xs"
+                        bgClass="bg-slate-900 text-white"
+                      />
                       <div className="min-w-0">
                         <div className="font-display font-bold text-sm text-slate-900 truncate">
                           {acc.name}
