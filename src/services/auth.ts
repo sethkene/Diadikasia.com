@@ -50,10 +50,21 @@ export interface AuthCallbackResult {
   error?: string;
 }
 
+export type OAuthProviderId = 'google' | 'apple';
+
 export function isEmailVerified(
-  user: { email_confirmed_at?: string | null } | null | undefined,
+  user:
+    | {
+        email_confirmed_at?: string | null;
+        app_metadata?: { provider?: string; providers?: string[] } | null;
+      }
+    | null
+    | undefined,
 ): boolean {
-  return Boolean(user?.email_confirmed_at);
+  if (!user) return false;
+  if (user.email_confirmed_at) return true;
+  const provider = user.app_metadata?.provider;
+  return provider === 'google' || provider === 'apple';
 }
 
 const VALID_USER_ROLES = new Set<UserRole>([
@@ -74,22 +85,54 @@ export interface AuthoritativeProfileResult {
   error?: string;
 }
 
+function formatOAuthProviderError(
+  provider: OAuthProviderId,
+  rawMessage: string,
+): string {
+  const label = provider === 'google' ? 'Google' : 'Apple';
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('provider is not enabled') ||
+    lower.includes('unsupported provider')
+  ) {
+    return `${label} sign-in is not enabled yet in Supabase Authentication → Providers.`;
+  }
+  if (lower.includes('access_denied') || lower.includes('cancel')) {
+    return `${label} sign-in was cancelled.`;
+  }
+  return rawMessage || `Unable to sign in with ${label}. Please try again.`;
+}
+
 function formatCallbackError(
   rawError: string | null,
   errorCode: string | null,
   errorDescription: string | null,
+  isOAuth = false,
 ): string {
   const code = (errorCode || '').toLowerCase();
   const desc = (errorDescription || rawError || '').trim();
+  if (
+    desc.toLowerCase().includes('provider is not enabled') ||
+    desc.toLowerCase().includes('unsupported provider')
+  ) {
+    return 'This sign-in provider is not enabled yet in Supabase Authentication settings.';
+  }
   if (code === 'otp_expired' || desc.toLowerCase().includes('expired')) {
     return 'That confirmation link has expired or was already used. Sign in or request a new confirmation email.';
   }
-  if (code === 'access_denied' && !desc) {
-    return 'Email confirmation was cancelled or denied. Please request a fresh confirmation email.';
+  if (code === 'access_denied') {
+    if (isOAuth) {
+      return 'Sign-in was cancelled.';
+    }
+    if (!desc) {
+      return 'Sign-in or email confirmation was cancelled. Please try again.';
+    }
   }
   return (
     desc ||
-    'Unable to complete email confirmation. Please request a new confirmation link.'
+    (isOAuth
+      ? 'Unable to complete sign-in. Please try again.'
+      : 'Unable to complete email confirmation. Please request a new confirmation link.')
   );
 }
 
@@ -133,6 +176,171 @@ function cleanAuthCallbackUrlFromHistory(): void {
   }
 }
 
+async function completeSupabaseAuthFromCallbackParts(params: {
+  search: string;
+  hash: string;
+  isOAuth?: boolean;
+  cleanHistory?: boolean;
+}): Promise<AuthCallbackResult> {
+  const searchParams = new URLSearchParams(params.search);
+  const hashRaw = params.hash.startsWith('#')
+    ? params.hash.slice(1)
+    : params.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const urlError = searchParams.get('error') || hashParams.get('error');
+  const urlErrorCode =
+    searchParams.get('error_code') || hashParams.get('error_code');
+  const urlErrorDesc =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description');
+
+  const code = searchParams.get('code');
+  const flowId =
+    searchParams.get('sb_flow_id') || searchParams.get('flow_id');
+  const tokenHash = searchParams.get('token_hash');
+  const queryType = searchParams.get('type');
+  const hashType = hashParams.get('type');
+  const accessToken = hashParams.get('access_token');
+  const refreshToken = hashParams.get('refresh_token');
+
+  const hasCallbackParams = Boolean(
+    urlError ||
+      urlErrorCode ||
+      urlErrorDesc ||
+      code ||
+      (tokenHash && queryType) ||
+      (accessToken && refreshToken),
+  );
+
+  if (!hasCallbackParams) {
+    return { handled: false };
+  }
+
+  if (urlError || urlErrorCode || urlErrorDesc) {
+    if (params.cleanHistory) cleanAuthCallbackUrlFromHistory();
+    return {
+      handled: true,
+      error: formatCallbackError(
+        urlError,
+        urlErrorCode,
+        urlErrorDesc,
+        Boolean(params.isOAuth),
+      ),
+    };
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    if (params.cleanHistory) cleanAuthCallbackUrlFromHistory();
+    return { handled: true, error: supabaseConfigError };
+  }
+
+  const callbackType = (queryType || hashType || '').toLowerCase();
+  let establishedUser: User | null = null;
+  let establishedError: string | null = null;
+
+  if (code) {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(
+      code,
+      flowId ? { flowId } : undefined,
+    );
+    if (error) {
+      establishedError = error.message;
+    } else {
+      establishedUser = data.session?.user || data.user || null;
+    }
+  } else if (tokenHash && queryType) {
+    if (!ALLOWED_EMAIL_OTP_TYPES.has(callbackType)) {
+      establishedError = 'Unsupported verification link type.';
+    } else {
+      const { data, error } = await supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: callbackType as EmailOtpType,
+      });
+      if (error) {
+        establishedError = error.message;
+      } else {
+        establishedUser = data.session?.user || data.user || null;
+      }
+    }
+  } else if (accessToken && refreshToken) {
+    const { data, error } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error) {
+      establishedError = error.message;
+    } else {
+      establishedUser = data.session?.user || data.user || null;
+    }
+  }
+
+  if (params.cleanHistory) cleanAuthCallbackUrlFromHistory();
+
+  if (establishedError) {
+    return {
+      handled: true,
+      error: formatCallbackError(
+        establishedError,
+        null,
+        establishedError,
+        Boolean(params.isOAuth),
+      ),
+    };
+  }
+
+  if (!establishedUser) {
+    return {
+      handled: true,
+      error: params.isOAuth
+        ? 'Unable to complete sign-in. Please try again.'
+        : 'Email verification completed, please sign in with your email and password.',
+    };
+  }
+
+  if (!isEmailVerified(establishedUser)) {
+    await supabase.auth.signOut();
+    return {
+      handled: true,
+      error:
+        'Your email has not been confirmed yet. Please open the confirmation link in your email.',
+    };
+  }
+
+  if (callbackType === 'recovery') {
+    return {
+      handled: true,
+      recovery: true,
+      type: 'recovery',
+    };
+  }
+
+  const { profile, error: profileError } = await fetchAuthoritativeMyProfile(
+    establishedUser.id,
+  );
+  if (!profile) {
+    return {
+      handled: true,
+      error:
+        profileError ||
+        'Unable to load your profile from the database. Please try signing in.',
+    };
+  }
+
+  const provider = establishedUser.app_metadata?.provider;
+  const resolvedType =
+    params.isOAuth || provider === 'google' || provider === 'apple'
+      ? 'oauth'
+      : callbackType || 'signup';
+
+  return {
+    handled: true,
+    verified: true,
+    type: resolvedType,
+    user: profile,
+  };
+}
+
 let inFlightCallbackPromise: Promise<AuthCallbackResult> | null = null;
 
 export function processAuthCallbackFromUrl(): Promise<AuthCallbackResult> {
@@ -145,146 +353,11 @@ export function processAuthCallbackFromUrl(): Promise<AuthCallbackResult> {
       return { handled: false };
     }
 
-    const searchParams = new URLSearchParams(window.location.search);
-    const hashRaw = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const hashParams = new URLSearchParams(hashRaw);
-
-    const urlError = searchParams.get('error') || hashParams.get('error');
-    const urlErrorCode =
-      searchParams.get('error_code') || hashParams.get('error_code');
-    const urlErrorDesc =
-      searchParams.get('error_description') ||
-      hashParams.get('error_description');
-
-    const code = searchParams.get('code');
-    const flowId =
-      searchParams.get('sb_flow_id') || searchParams.get('flow_id');
-    const tokenHash = searchParams.get('token_hash');
-    const queryType = searchParams.get('type');
-    const hashType = hashParams.get('type');
-    const accessToken = hashParams.get('access_token');
-    const refreshToken = hashParams.get('refresh_token');
-
-    const hasCallbackParams = Boolean(
-      urlError ||
-        urlErrorCode ||
-        urlErrorDesc ||
-        code ||
-        (tokenHash && queryType) ||
-        (accessToken && refreshToken),
-    );
-
-    if (!hasCallbackParams) {
-      return { handled: false };
-    }
-
-    if (urlError || urlErrorCode || urlErrorDesc) {
-      cleanAuthCallbackUrlFromHistory();
-      return {
-        handled: true,
-        error: formatCallbackError(urlError, urlErrorCode, urlErrorDesc),
-      };
-    }
-
-    if (!isSupabaseConfigured || !supabase) {
-      cleanAuthCallbackUrlFromHistory();
-      return { handled: true, error: supabaseConfigError };
-    }
-
-    const callbackType = (queryType || hashType || '').toLowerCase();
-    let establishedUser: User | null = null;
-    let establishedError: string | null = null;
-
-    if (code) {
-      const { data, error } = await supabase.auth.exchangeCodeForSession(
-        code,
-        flowId ? { flowId } : undefined,
-      );
-      if (error) {
-        establishedError = error.message;
-      } else {
-        establishedUser = data.session?.user || data.user || null;
-      }
-    } else if (tokenHash && queryType) {
-      if (!ALLOWED_EMAIL_OTP_TYPES.has(callbackType)) {
-        establishedError = 'Unsupported verification link type.';
-      } else {
-        const { data, error } = await supabase.auth.verifyOtp({
-          token_hash: tokenHash,
-          type: callbackType as EmailOtpType,
-        });
-        if (error) {
-          establishedError = error.message;
-        } else {
-          establishedUser = data.session?.user || data.user || null;
-        }
-      }
-    } else if (accessToken && refreshToken) {
-      const { data, error } = await supabase.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      });
-      if (error) {
-        establishedError = error.message;
-      } else {
-        establishedUser = data.session?.user || data.user || null;
-      }
-    }
-
-    cleanAuthCallbackUrlFromHistory();
-
-    if (establishedError) {
-      return {
-        handled: true,
-        error: formatCallbackError(establishedError, null, establishedError),
-      };
-    }
-
-    if (!establishedUser) {
-      return {
-        handled: true,
-        error:
-          'Email verification completed, please sign in with your email and password.',
-      };
-    }
-
-    if (!isEmailVerified(establishedUser)) {
-      await supabase.auth.signOut();
-      return {
-        handled: true,
-        error:
-          'Your email has not been confirmed yet. Please open the confirmation link in your email.',
-      };
-    }
-
-    if (callbackType === 'recovery') {
-      return {
-        handled: true,
-        recovery: true,
-        type: 'recovery',
-      };
-    }
-
-    const { profile, error: profileError } = await fetchAuthoritativeMyProfile(
-      establishedUser.id,
-    );
-    if (!profile) {
-      return {
-        handled: true,
-        error:
-          profileError ||
-          'Unable to load your profile from the database. Please try signing in.',
-      };
-    }
-
-    return {
-      handled: true,
-      verified: true,
-      type: callbackType || 'signup',
-      user: profile,
-    };
+    return completeSupabaseAuthFromCallbackParts({
+      search: window.location.search,
+      hash: window.location.hash,
+      cleanHistory: true,
+    });
   })().finally(() => {
     inFlightCallbackPromise = null;
   });
@@ -798,6 +871,191 @@ export async function updateMyClinicalTitle(
   }
 
   return { clinicalTitle: cleaned };
+}
+
+export async function signInWithOAuthProvider(
+  provider: OAuthProviderId,
+): Promise<{
+  user?: UserProfile;
+  redirected?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: supabaseConfigError };
+  }
+  if (typeof window === 'undefined') {
+    return { error: 'Sign-in is only available in a browser.' };
+  }
+
+  const redirectTo = `${window.location.origin}/auth-callback.html`;
+  const providerQueryParams =
+    provider === 'google' ? { prompt: 'select_account' } : undefined;
+
+  let isEmbeddedIframe = false;
+  try {
+    isEmbeddedIframe = window.self !== window.top;
+  } catch {
+    isEmbeddedIframe = true;
+  }
+
+  // Top-level browser: use standard PKCE redirect flow
+  if (!isEmbeddedIframe) {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo,
+        queryParams: providerQueryParams,
+      },
+    });
+    if (error) {
+      return { error: formatOAuthProviderError(provider, error.message) };
+    }
+    return { redirected: true };
+  }
+
+  // Embedded iframe (e.g. preview): open provider auth URL in a popup to avoid X-Frame-Options blocks
+  const width = 520;
+  const height = 680;
+  const left = Math.max(
+    0,
+    Math.round(window.screenX + (window.outerWidth - width) / 2),
+  );
+  const top = Math.max(
+    0,
+    Math.round(window.screenY + (window.outerHeight - height) / 2),
+  );
+  const popup = window.open(
+    'about:blank',
+    'diadikasia_oauth_popup',
+    `width=${width},height=${height},left=${left},top=${top},popup=yes`,
+  );
+
+  if (!popup) {
+    return {
+      error:
+        'Pop-ups were blocked by your browser. Please allow pop-ups for this site and try again.',
+    };
+  }
+
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider,
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+      queryParams: providerQueryParams,
+    },
+  });
+
+  if (error || !data?.url) {
+    try {
+      popup.close();
+    } catch {
+      // ignore close errors
+    }
+    return {
+      error: formatOAuthProviderError(provider, error?.message || ''),
+    };
+  }
+
+  try {
+    const parsed = new URL(data.url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Invalid OAuth URL protocol');
+    }
+    popup.location.href = parsed.toString();
+  } catch {
+    try {
+      popup.close();
+    } catch {
+      // ignore close errors
+    }
+    return {
+      error: formatOAuthProviderError(provider, 'Invalid authorization URL.'),
+    };
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('message', handleMessage);
+      window.clearInterval(pollTimer);
+      window.clearTimeout(timeoutTimer);
+    };
+
+    const finish = (result: {
+      user?: UserProfile;
+      cancelled?: boolean;
+      error?: string;
+    }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== popup) return;
+      const payload = event.data as
+        | { type?: unknown; search?: unknown; hash?: unknown }
+        | null
+        | undefined;
+      if (!payload || payload.type !== 'DIADIKASIA_OAUTH_CALLBACK') return;
+
+      const search = typeof payload.search === 'string' ? payload.search : '';
+      const hash = typeof payload.hash === 'string' ? payload.hash : '';
+
+      void completeSupabaseAuthFromCallbackParts({
+        search,
+        hash,
+        isOAuth: true,
+        cleanHistory: false,
+      }).then((res) => {
+        if (res.error) {
+          finish({ error: formatOAuthProviderError(provider, res.error) });
+        } else if (res.user) {
+          finish({ user: res.user });
+        } else {
+          finish({ cancelled: true });
+        }
+      });
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    const pollTimer = window.setInterval(() => {
+      if (!popup.closed) return;
+      cleanup();
+      // If COOP severed window.opener, still check if a session was established
+      void supabase?.auth.getSession().then(async ({ data: sessionData }) => {
+        const sessionUser = sessionData.session?.user;
+        if (sessionUser && isEmailVerified(sessionUser)) {
+          const { profile, error: profileError } =
+            await fetchAuthoritativeMyProfile(sessionUser.id);
+          if (profile) {
+            finish({ user: profile });
+            return;
+          }
+          if (profileError) {
+            finish({ error: profileError });
+            return;
+          }
+        }
+        finish({ cancelled: true });
+      });
+    }, 450);
+
+    const timeoutTimer = window.setTimeout(() => {
+      try {
+        if (!popup.closed) popup.close();
+      } catch {
+        // ignore close errors
+      }
+      finish({ error: 'Sign-in timed out. Please try again.' });
+    }, 5 * 60 * 1000);
+  });
 }
 
 export async function signOutSupabase(): Promise<void> {

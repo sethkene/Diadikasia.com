@@ -254,6 +254,64 @@ export async function fetchVisibleReels(): Promise<{
   return { reels, error };
 }
 
+export async function fetchReelsByAuthorFromSupabase(params: {
+  authorId?: string;
+  authorName: string;
+}): Promise<{
+  reels: ReelPost[];
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { reels: [] };
+  }
+
+  let query = supabase
+    .from('reels')
+    .select(REEL_SELECT_COLUMNS)
+    .eq('is_removed', false)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(50);
+
+  if (params.authorId) {
+    query = query.eq('author_id', params.authorId);
+  } else {
+    const baseName = params.authorName.split(',')[0].trim();
+    if (!baseName) return { reels: [] };
+    query = query.ilike('author_display', baseName);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    return { reels: [], error: error.message };
+  }
+
+  const rows = (data || []) as ReelRow[];
+  const reelIds = rows.map((r) => r.id);
+
+  const commentsByReel: Record<number, CommentItem[]> = {};
+  if (reelIds.length > 0) {
+    const { data: commentsData } = await supabase
+      .from('reel_comments')
+      .select('id, reel_id, author_id, author_name, body, created_at')
+      .in('reel_id', reelIds)
+      .order('created_at', { ascending: true });
+
+    for (const row of (commentsData || []) as ReelCommentRow[]) {
+      if (!commentsByReel[row.reel_id]) {
+        commentsByReel[row.reel_id] = [];
+      }
+      commentsByReel[row.reel_id].push(mapReelCommentRow(row));
+    }
+  }
+
+  return {
+    reels: rows.map((row) =>
+      mapReelRowToPost(row, commentsByReel[row.id] || []),
+    ),
+  };
+}
+
 export async function createReelInSupabase(params: {
   user: UserProfile;
   form: NewPostForm;

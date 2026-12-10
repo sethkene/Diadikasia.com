@@ -56,13 +56,15 @@ interface ReelsViewProps {
   onOpenShare: (postId: number) => void;
   onOpenReport: (postId: number) => void;
   onNotInterested: (post: ReelPost) => void;
-  onOpenProfile: (author: string) => void;
+  onOpenProfile: (author: string, authorId?: string) => void;
   onOpenNewPost: () => void;
   onTryProcedure: (videoId: number, fromPostId: number) => void;
   isScreenActive?: boolean;
   onRecordView: (postId: number) => void;
   onRecordDwell: (post: ReelPost, dwellMs: number) => void;
   onResetPreferences: () => void;
+  focusedReelRequest?: { postId: number; token: number } | null;
+  onFocusedReelHandled?: () => void;
 }
 
 export const ReelsView: React.FC<ReelsViewProps> = ({
@@ -98,6 +100,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   onRecordView,
   onRecordDwell,
   onResetPreferences,
+  focusedReelRequest = null,
+  onFocusedReelHandled,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
@@ -174,6 +178,27 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   shouldPlayRef.current = shouldPlay;
   const effectiveActivePostIdRef = useRef(effectiveActivePostId);
   effectiveActivePostIdRef.current = effectiveActivePostId;
+
+  useEffect(() => {
+    if (!focusedReelRequest) return;
+    const targetId = focusedReelRequest.postId;
+    if (!posts.some((p) => p.id === targetId)) return;
+
+    userPausedPostIdsRef.current.delete(targetId);
+    setActivePostId(targetId);
+
+    const frame = window.requestAnimationFrame(() => {
+      const targetEl = scrollRef.current?.querySelector(
+        `[data-post-id="${targetId}"]`,
+      );
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+      onFocusedReelHandled?.();
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusedReelRequest, posts, onFocusedReelHandled]);
 
   const attemptPlay = useCallback((postId: number, el: HTMLVideoElement) => {
     if (
@@ -885,7 +910,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => onOpenProfile(post.by)}
+                        onClick={() => onOpenProfile(post.by, post.authorId)}
+                        title="View profile"
                         className="font-display font-bold text-sm hover:underline"
                       >
                         {post.by}
@@ -988,9 +1014,10 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                   <div className="absolute right-3 bottom-4 z-10 flex flex-col items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => onOpenProfile(post.by)}
-                      aria-label="Open author profile"
-                      className="w-11 h-11 rounded-full bg-teal-600 border-2 border-white font-display font-bold text-xs flex items-center justify-center shadow-sm"
+                      onClick={() => onOpenProfile(post.by, post.authorId)}
+                      aria-label={`View ${post.by}'s profile`}
+                      title="View profile"
+                      className="w-11 h-11 rounded-full bg-teal-600 border-2 border-white hover:ring-2 hover:ring-teal-300 font-display font-bold text-xs flex items-center justify-center shadow-sm transition-shadow"
                     >
                       {getInitials(post.by)}
                     </button>

@@ -41,6 +41,7 @@ export const supabaseConfigError = isSupabaseConfigured
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(rawUrl, rawAnonKey, {
       auth: {
+        flowType: 'pkce',
         persistSession: true,
         autoRefreshToken: true,
         // Avoid parsing URL fragments inside Capacitor's https://localhost WebView

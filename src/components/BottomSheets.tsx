@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ExternalLink,
   GraduationCap,
+  Image as ImageIcon,
   Play,
   UploadCloud,
 } from 'lucide-react';
@@ -65,6 +66,8 @@ interface BottomSheetsProps {
   onShareToFriend: (friendName: string, postId: number) => void;
   onSubmitReport: (postId: number, reason: string) => void;
   onOpenVideo: (videoId: number) => void;
+  onWatchReel?: (postId: number) => void;
+  profileReelsLoading?: boolean;
   onOpenFeedbackNotification?: (notif: NotificationItem) => void;
   onClose: () => void;
 }
@@ -116,6 +119,8 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
   onShareToFriend,
   onSubmitReport,
   onOpenVideo,
+  onWatchReel,
+  profileReelsLoading = false,
   onOpenFeedbackNotification,
   onClose,
 }) => {
@@ -218,11 +223,19 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
         raw.split(',')[0].trim().toLowerCase();
       const targetKey = normalizeName(sheet.by);
 
-      const account = accounts.find(
-        (a) => normalizeName(a.name) === targetKey,
-      );
+      const account =
+        (sheet.authorId
+          ? accounts.find((a) => a.id === sheet.authorId)
+          : undefined) ||
+        accounts.find((a) => normalizeName(a.name) === targetKey);
       const fallbackPerson = !account
-        ? incomingFriendRequests.find(
+        ? (sheet.authorId
+            ? incomingFriendRequests.find((r) => r.userId === sheet.authorId) ||
+              friends.find((f) => f.id === sheet.authorId) ||
+              discoverPeople.find((p) => p.id === sheet.authorId) ||
+              outgoingFriendRequests.find((r) => r.userId === sheet.authorId)
+            : undefined) ||
+          incomingFriendRequests.find(
             (r) => normalizeName(r.name) === targetKey,
           ) ||
           friends.find((f) => normalizeName(f.name) === targetKey) ||
@@ -231,12 +244,24 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
             (r) => normalizeName(r.name) === targetKey,
           )
         : undefined;
-      const uploadedVideos = videos.filter(
-        (v) => normalizeName(v.instructor) === targetKey,
-      );
-      const authorPosts = posts.filter(
-        (p) => normalizeName(p.by) === targetKey,
-      );
+      const fallbackId =
+        fallbackPerson && 'userId' in fallbackPerson
+          ? fallbackPerson.userId
+          : fallbackPerson?.id;
+      const resolvedAuthorId = sheet.authorId || account?.id || fallbackId;
+      const uploadedVideos = videos.filter((v) => {
+        if (resolvedAuthorId && v.authorId) {
+          return v.authorId === resolvedAuthorId;
+        }
+        return normalizeName(v.instructor) === targetKey;
+      });
+      const authorPosts = posts.filter((p) => {
+        if (p.isRemoved || p.kind === 'practice') return false;
+        if (resolvedAuthorId && p.authorId) {
+          return p.authorId === resolvedAuthorId;
+        }
+        return normalizeName(p.by) === targetKey;
+      });
 
       const isTargetAdmin =
         account?.role === 'admin' || account?.role === 'sub_admin';
@@ -386,12 +411,14 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 divide-y divide-slate-200/70 text-xs">
             {[
-              ['Institution', org || 'Not added'],
-              ['Region', region || 'Not added'],
-              ['Uploaded procedures', String(uploadedVideos.length)],
-              ['Community reels', String(authorPosts.length)],
+              ...(org ? [['Institution', org]] : []),
+              ...(region ? [['Region', region]] : []),
+              ['Posted reels', String(authorPosts.length)],
+              ...(isInstructorProfile || uploadedVideos.length > 0
+                ? [['Published procedures', String(uploadedVideos.length)]]
+                : []),
               ...(authorPosts.length > 0
-                ? [['Likes received', String(totalLikes)]]
+                ? [['Likes received', formatCount(totalLikes)]]
                 : []),
             ].map(([label, val]) => (
               <div
@@ -405,7 +432,7 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
               </div>
             ))}
             {account?.youtubeHandle && youtubeHref && (
-              <div className="py-2 last:pb-0 flex items-center justify-between gap-2">
+              <div className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
                 <span className="text-slate-500">YouTube</span>
                 <a
                   href={youtubeHref}
@@ -421,61 +448,158 @@ export const BottomSheets: React.FC<BottomSheetsProps> = ({
           </div>
 
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-              Uploaded procedures ({uploadedVideos.length})
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="text-xs font-bold text-slate-700 tabular-nums">
+                Reels ({authorPosts.length})
+              </div>
+              {profileReelsLoading && (
+                <span className="text-[11px] text-slate-400">
+                  Loading reels…
+                </span>
+              )}
             </div>
-            {uploadedVideos.length > 0 ? (
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
-                {uploadedVideos.map((v) => (
+            {authorPosts.length > 0 ? (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                {authorPosts.map((p) => (
                   <button
-                    key={v.id}
+                    key={p.id}
                     type="button"
                     onClick={() => {
-                      onClose();
-                      onOpenVideo(v.id);
+                      if (onWatchReel) {
+                        onWatchReel(p.id);
+                      } else {
+                        onClose();
+                      }
                     }}
                     className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50/40 text-left transition-colors"
                   >
                     <div
-                      className="relative w-12 h-10 rounded-lg overflow-hidden flex items-center justify-center text-white shrink-0"
-                      style={{ background: getProcedureGradient(v.hue) }}
+                      className="relative w-11 h-14 rounded-lg overflow-hidden flex items-center justify-center text-white shrink-0"
+                      style={{ background: getProcedureGradient(p.hue || 210) }}
                     >
-                      {v.thumbnailUrl && (
+                      {p.url && p.isImage ? (
                         <img
-                          src={v.thumbnailUrl}
-                          alt={v.title}
+                          src={p.url}
+                          alt={p.caption || p.genre || 'Reel'}
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                           className="absolute inset-0 w-full h-full object-cover"
                         />
-                      )}
-                      <div className="relative z-10 w-6 h-6 rounded-full bg-black/45 flex items-center justify-center">
-                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      ) : p.url ? (
+                        <video
+                          src={p.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                        />
+                      ) : null}
+                      <div className="relative z-10 w-6 h-6 rounded-full bg-black/50 flex items-center justify-center">
+                        {p.isImage ? (
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
                       </div>
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-xs sm:text-sm text-slate-900 truncate">
-                        {v.title}
+                        {p.caption || p.genre || 'Community reel'}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        {v.category} · {v.duration} · {formatCount(v.views)}{' '}
-                        views
+                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+                        {[
+                          p.ago,
+                          `${formatCount(p.views)} views`,
+                          `${formatCount(p.likes)} likes`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </div>
                     </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 shrink-0 whitespace-nowrap">
+                      {!p.isImage && <Play className="w-3 h-3 fill-current" />}
+                      <span>{p.isImage ? 'View' : 'Watch'}</span>
+                    </span>
                   </button>
                 ))}
               </div>
+            ) : profileReelsLoading ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
+                Loading posted reels…
+              </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
-                No reviewed procedure videos uploaded yet.
+                No reels posted yet.
               </div>
             )}
           </div>
 
-          <p className="text-xs text-slate-500">
-            Verified means Diadikasia has reviewed this instructor’s
-            credentials.
-          </p>
+          {(isInstructorProfile || uploadedVideos.length > 0) && (
+            <div>
+              <div className="text-xs font-bold text-slate-700 tabular-nums mb-2">
+                Published procedures ({uploadedVideos.length})
+              </div>
+              {uploadedVideos.length > 0 ? (
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                  {uploadedVideos.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenVideo(v.id);
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50/40 text-left transition-colors"
+                    >
+                      <div
+                        className="relative w-12 h-10 rounded-lg overflow-hidden flex items-center justify-center text-white shrink-0"
+                        style={{ background: getProcedureGradient(v.hue) }}
+                      >
+                        {v.thumbnailUrl && (
+                          <img
+                            src={v.thumbnailUrl}
+                            alt={v.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="relative z-10 w-6 h-6 rounded-full bg-black/45 flex items-center justify-center">
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        </div>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-xs sm:text-sm text-slate-900 truncate">
+                          {v.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+                          {v.category} · {v.duration} · {formatCount(v.views)}{' '}
+                          views
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 shrink-0 whitespace-nowrap">
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>Watch</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
+                  No reviewed procedure videos uploaded yet.
+                </div>
+              )}
+            </div>
+          )}
+
+          {isVerified && (
+            <p className="text-xs text-slate-500">
+              Verified means Diadikasia has reviewed this instructor’s
+              credentials.
+            </p>
+          )}
         </div>
       );
     }

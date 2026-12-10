@@ -4,11 +4,13 @@ import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import {
   requestPasswordReset,
   resendSignupOtp,
+  signInWithOAuthProvider,
   signInWithSupabase,
   signUpWithSupabase,
   updatePasswordForRecoverySession,
   verifyRecoveryOtpAndSetPassword,
   verifySignupOtp,
+  type OAuthProviderId,
 } from '../services/auth';
 import type { AuthMode, ScreenMode, UserProfile } from '../types';
 import { Splash } from './Splash';
@@ -54,6 +56,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState<OAuthProviderId | null>(null);
 
   useEffect(() => {
     if (!initialNotice) return;
@@ -76,9 +79,40 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
     return <Splash />;
   }
 
+  const handleOAuthContinue = async (provider: OAuthProviderId) => {
+    if (isSubmitting || oauthBusy) return;
+    if (!isSupabaseConfigured) {
+      setError(supabaseConfigError);
+      return;
+    }
+
+    setError('');
+    setInfoMsg('');
+    setOauthBusy(provider);
+    let redirected = false;
+    try {
+      const res = await signInWithOAuthProvider(provider);
+      if (res.redirected) {
+        redirected = true;
+        return;
+      }
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      if (res.user) {
+        onAuthenticate(res.user, authMode === 'up');
+      }
+    } finally {
+      if (!redirected) {
+        setOauthBusy(null);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || oauthBusy) return;
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -710,7 +744,7 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || oauthBusy !== null}
               className="w-full mt-5 bg-gradient-to-r from-[#1e5fb4] to-[#19a9b8] hover:brightness-110 active:brightness-95 disabled:opacity-60 text-white font-extrabold rounded-xl py-3 min-h-[46px] text-sm shadow-lg border border-white/30 transition-all"
             >
               {isSubmitting
@@ -747,21 +781,94 @@ export const SplashAuth: React.FC<SplashAuthProps> = ({
                 </button>
               </div>
             ) : (
-              authMode === 'in' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotMode(true);
-                    setOtpStep(false);
-                    if (!resetEmail && email) setResetEmail(email);
-                    setError('');
-                    setInfoMsg('');
-                  }}
-                  className="mt-2.5 text-sm font-extrabold text-cyan-200 hover:text-white auth-text-legible py-2"
-                >
-                  Forgot password?
-                </button>
-              )
+              <>
+                {authMode === 'in' && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting || oauthBusy !== null}
+                    onClick={() => {
+                      setForgotMode(true);
+                      setOtpStep(false);
+                      if (!resetEmail && email) setResetEmail(email);
+                      setError('');
+                      setInfoMsg('');
+                    }}
+                    className="mt-2.5 text-sm font-extrabold text-cyan-200 hover:text-white auth-text-legible disabled:opacity-50 py-2"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+
+                <div className="flex items-center gap-3 my-4">
+                  <span className="h-px flex-1 bg-white/40" aria-hidden="true" />
+                  <span className="text-xs font-extrabold text-white/95 auth-text-legible">
+                    or continue with
+                  </span>
+                  <span className="h-px flex-1 bg-white/40" aria-hidden="true" />
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isSubmitting || oauthBusy !== null}
+                    onClick={() => void handleOAuthContinue('google')}
+                    className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-white/95 hover:bg-white active:scale-[0.99] disabled:opacity-60 text-slate-900 font-bold text-sm py-2.5 px-4 min-h-[46px] border border-white shadow-md transition-all"
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="shrink-0"
+                    >
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54v-3.1H1.25a12 12 0 0 0 0 10.74l4-3.1Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.89 8.86 4.77 12 4.77Z"
+                      />
+                    </svg>
+                    <span>
+                      {oauthBusy === 'google'
+                        ? 'Connecting to Google…'
+                        : 'Continue with Google'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmitting || oauthBusy !== null}
+                    onClick={() => void handleOAuthContinue('apple')}
+                    className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-slate-950/90 hover:bg-slate-950 active:scale-[0.99] disabled:opacity-60 text-white font-bold text-sm py-2.5 px-4 min-h-[46px] border border-white/35 shadow-md transition-all"
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="shrink-0"
+                    >
+                      <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
+                    </svg>
+                    <span>
+                      {oauthBusy === 'apple'
+                        ? 'Connecting to Apple…'
+                        : 'Continue with Apple'}
+                    </span>
+                  </button>
+                </div>
+              </>
             )}
           </form>
         )}

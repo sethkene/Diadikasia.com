@@ -355,7 +355,7 @@ export interface InviteForm {
 
 export type SheetState =
   | { kind: 'comments'; target: 'post' | 'video'; id: number }
-  | { kind: 'profile'; by: string }
+  | { kind: 'profile'; by: string; authorId?: string }
   | { kind: 'newpost' }
   | { kind: 'notifications' }
   | { kind: 'invite' }

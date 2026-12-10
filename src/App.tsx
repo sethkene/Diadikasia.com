@@ -124,6 +124,7 @@ import {
   fetchMyReelLikes,
   fetchMyReelSignals,
   fetchPracticeMilestonesFromSupabase,
+  fetchReelsByAuthorFromSupabase,
   fetchVisibleReelsPage,
   incrementReelPracticeClickRpc,
   incrementReelViewRpc,
@@ -447,6 +448,11 @@ export default function App() {
   const [applyModalOpen, setApplyModalOpen] = useState(false);
 
   const [sheet, setSheet] = useState<SheetState | null>(null);
+  const [focusedReelRequest, setFocusedReelRequest] = useState<{
+    postId: number;
+    token: number;
+  } | null>(null);
+  const [profileReelsLoading, setProfileReelsLoading] = useState(false);
   const [postForm, setPostForm] = useState<NewPostForm>(createDefaultPostForm);
   const [inviteForm, setInviteForm] = useState<InviteForm>(() =>
     createDefaultInvite(0),
@@ -1298,7 +1304,11 @@ export default function App() {
           appliedAuthUserIdRef.current = callback.user.id || null;
           await commitAuthenticatedProfile(callback.user);
           if (active) {
-            showToast('Email confirmed. Welcome to Diadikasia.');
+            showToast(
+              callback.type === 'oauth'
+                ? 'Signed in. Welcome to Diadikasia.'
+                : 'Email confirmed. Welcome to Diadikasia.',
+            );
           }
         }
       }
@@ -2184,6 +2194,91 @@ export default function App() {
       reelSignals,
       reports,
     ],
+  );
+
+  const totalUnreadMessages = useMemo(
+    () =>
+      Object.values(unreadCounts).reduce(
+        (sum, count) => sum + (typeof count === 'number' && count > 0 ? count : 0),
+        0,
+      ),
+    [unreadCounts],
+  );
+
+  useEffect(() => {
+    if (!sheet || sheet.kind !== 'profile' || !isSupabaseConfigured) {
+      setProfileReelsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const normalizeName = (raw: string) =>
+      raw.split(',')[0].trim().toLowerCase();
+    const targetKey = normalizeName(sheet.by);
+    const matchedAccount =
+      (sheet.authorId
+        ? accounts.find((a) => a.id === sheet.authorId)
+        : undefined) || accounts.find((a) => normalizeName(a.name) === targetKey);
+    const matchedFriend = friends.find(
+      (f) =>
+        (sheet.authorId && f.id === sheet.authorId) ||
+        normalizeName(f.name) === targetKey,
+    );
+    const resolvedAuthorId =
+      sheet.authorId || matchedAccount?.id || matchedFriend?.id;
+
+    setProfileReelsLoading(true);
+    void fetchReelsByAuthorFromSupabase({
+      authorId: resolvedAuthorId,
+      authorName: sheet.by,
+    }).then((res) => {
+      if (cancelled) return;
+      setProfileReelsLoading(false);
+      if (res.error || res.reels.length === 0) return;
+      setPosts((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        let changed = false;
+        for (const reel of res.reels) {
+          if (!byId.has(reel.id)) {
+            byId.set(reel.id, reel);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(byId.values()) : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sheet, accounts, friends]);
+
+  const handleWatchReelFromProfile = useCallback(
+    (postId: number) => {
+      setSheet(null);
+      setOpenVideoId(null);
+
+      if (reelSignals.notInterestedPostIds.includes(postId)) {
+        setReelSignals((prev) => ({
+          ...prev,
+          notInterestedPostIds: prev.notInterestedPostIds.filter(
+            (id) => id !== postId,
+          ),
+        }));
+      }
+
+      if (
+        reelsFeedTab === 'friends' &&
+        !rankedReelsResult.rankedPosts.some((p) => p.id === postId)
+      ) {
+        setReelsFeedTab('for_you');
+      }
+
+      setActiveTab('reels');
+      setFocusedReelRequest({ postId, token: Date.now() });
+      window.scrollTo(0, 0);
+    },
+    [reelSignals.notInterestedPostIds, reelsFeedTab, rankedReelsResult.rankedPosts],
   );
 
   const openProcedure = (videoId: number, initialTab: DetailTab = 'watch') => {
@@ -4854,6 +4949,8 @@ export default function App() {
             {NAV_ITEMS.map(({ id, label }) => {
               const active = activeTab === id;
               const displayLabel = id === 'me' && isAdmin ? 'Admin' : label;
+              const showUnreadBadge =
+                id === 'friends' && totalUnreadMessages > 0;
               return (
                 <button
                   key={id}
@@ -4864,13 +4961,23 @@ export default function App() {
                     window.scrollTo(0, 0);
                   }}
                   aria-current={active ? 'page' : undefined}
-                  className={`py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  aria-label={
+                    showUnreadBadge
+                      ? `${displayLabel} (${totalUnreadMessages} unread messages)`
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
                       ? 'text-teal-300 border-teal-400 font-semibold'
                       : 'text-slate-300 border-transparent hover:text-white'
                   }`}
                 >
-                  {displayLabel}
+                  <span>{displayLabel}</span>
+                  {showUnreadBadge && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums leading-none">
+                      {totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -4985,8 +5092,8 @@ export default function App() {
             onOpenShare={(postId) => setSheet({ kind: 'share', postId })}
             onOpenReport={(postId) => setSheet({ kind: 'report', postId })}
             onNotInterested={handleNotInterestedReel}
-            onOpenProfile={(author) =>
-              setSheet({ kind: 'profile', by: author })
+            onOpenProfile={(author, authorId) =>
+              setSheet({ kind: 'profile', by: author, authorId })
             }
             onOpenNewPost={() => {
               setEditingPostId(null);
@@ -5008,6 +5115,8 @@ export default function App() {
             onRecordView={handleRecordReelView}
             onRecordDwell={handleRecordReelDwell}
             onResetPreferences={handleResetReelPreferences}
+            focusedReelRequest={focusedReelRequest}
+            onFocusedReelHandled={() => setFocusedReelRequest(null)}
           />
         )}
 
@@ -5131,6 +5240,7 @@ export default function App() {
         {NAV_ITEMS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           const displayLabel = id === 'me' && isAdmin ? 'Admin' : label;
+          const showUnreadBadge = id === 'friends' && totalUnreadMessages > 0;
           return (
             <button
               key={id}
@@ -5141,11 +5251,23 @@ export default function App() {
                 window.scrollTo(0, 0);
               }}
               aria-current={active ? 'page' : undefined}
+              aria-label={
+                showUnreadBadge
+                  ? `${displayLabel} (${totalUnreadMessages} unread messages)`
+                  : undefined
+              }
               className={`flex flex-col items-center justify-center gap-0.5 min-h-[54px] text-[11px] font-semibold transition-colors ${
                 active ? 'text-teal-600' : 'text-slate-400 hover:text-slate-600'
               }`}
             >
-              <Icon className="w-5 h-5" />
+              <span className="relative inline-flex items-center justify-center">
+                <Icon className="w-5 h-5" />
+                {showUnreadBadge && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs">
+                    {totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}
+                  </span>
+                )}
+              </span>
               <span>{displayLabel}</span>
             </button>
           );
@@ -5259,6 +5381,8 @@ export default function App() {
         onShareToFriend={handleShareToFriend}
         onSubmitReport={handleSubmitReport}
         onOpenVideo={(id) => openProcedure(id, 'watch')}
+        onWatchReel={handleWatchReelFromProfile}
+        profileReelsLoading={profileReelsLoading}
         onOpenFeedbackNotification={handleOpenFeedbackNotification}
         onClose={() => {
           setEditingPostId(null);
