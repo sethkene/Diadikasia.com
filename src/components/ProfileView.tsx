@@ -834,6 +834,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {s.discipline === 'nursing' ? 'Nursing' : 'Surgical'} ·{' '}
                       {s.category} · {s.region}
                     </div>
+                    {s.credit?.ownerName && (
+                      <div className="text-[11px] text-slate-500 mt-1 truncate">
+                        Credit:{' '}
+                        <span className="font-medium text-slate-700">
+                          {s.credit.ownerName}
+                        </span>
+                      </div>
+                    )}
                     <div className="mt-2.5 pt-2.5 border-t border-slate-100">
                       <span
                         className={`text-xs font-bold ${

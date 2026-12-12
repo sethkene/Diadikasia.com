@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Check, Play } from 'lucide-react';
+import { Check, Copyright, ExternalLink, Play } from 'lucide-react';
 import { REVIEW_CHECKLIST } from '../data/seed';
 import type { SubmissionItem, SubmissionStatus } from '../types';
 import { getProcedureGradient } from '../utils/format';
+import { getSafeExternalCreditUrl } from '../utils/videoCredit';
 
 interface ReviewQueueModalProps {
   queue: SubmissionItem[];
@@ -66,6 +67,7 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
         {pending.length > 0 ? (
           pending.map((item) => {
             const isBusy = Boolean(busyIds?.has(item.id));
+            const safeCreditUrl = getSafeExternalCreditUrl(item.credit?.sourceUrl);
             return (
               <div
                 key={item.id}
@@ -76,12 +78,46 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                     {item.title}
                   </h3>
                   <div className="text-xs text-slate-500 mt-0.5">
+                    {item.credit?.ownerName ? 'Shared by ' : ''}
                     {item.instructor} · {item.organization}
                   </div>
                   <div className="text-xs text-teal-700 font-medium mt-1.5">
                     {item.discipline === 'nursing' ? 'Nursing' : 'Surgical'} ·{' '}
                     {item.category} · {item.region}
                   </div>
+                  {item.credit?.ownerName && (
+                    <div className="mt-2 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-slate-600 border-l-2 border-teal-500/70 pl-2.5 py-0.5">
+                      <Copyright
+                        className="w-3.5 h-3.5 text-teal-700 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Video credit:{' '}
+                        <span className="font-semibold text-slate-900">
+                          {item.credit.ownerName}
+                        </span>
+                      </span>
+                      {safeCreditUrl && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-300">
+                            ·
+                          </span>
+                          <a
+                            href={safeCreditUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
+                          >
+                            <span>Original source</span>
+                            <ExternalLink
+                              className="w-3 h-3"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {item.url && !failedIds.has(item.id) ? (
@@ -129,7 +165,9 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                   </div>
                   <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
                     <Check className="w-3.5 h-3.5" />
-                    Owns the rights or has permission to share
+                    {item.credit?.ownerName
+                      ? `Permission / pilot sharing confirmed with credit to ${item.credit.ownerName}`
+                      : 'Owns the rights or has permission to share'}
                   </div>
                   <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5 mt-1">
                     <Check className="w-3.5 h-3.5" />
@@ -235,6 +273,20 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                 <div className="font-semibold text-sm text-slate-900">
                   {item.title}
                 </div>
+                {item.credit?.ownerName && (
+                  <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
+                    <Copyright
+                      className="w-3 h-3 text-teal-600/80 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Credit:{' '}
+                      <span className="font-medium text-slate-700">
+                        {item.credit.ownerName}
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <div className="mt-1.5">
                   <span
                     className={`text-xs font-bold ${

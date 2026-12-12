@@ -22,6 +22,11 @@ import {
   uploadAndAttachProcedureThumbnail,
 } from './procedures';
 import { extractVideoThumbnail } from '../utils/videoThumbnail';
+import {
+  decodeOrganizationAndCredit,
+  encodeOrganizationWithCredit,
+  normalizeCreditSourceUrl,
+} from '../utils/videoCredit';
 
 export { fetchPublishedProcedures } from './procedures';
 
@@ -451,6 +456,9 @@ export async function fetchVideoSubmissions(): Promise<{
         resolveSubmissionVideoUrl(row.storage_path, row.external_video_url),
         resolveSubmissionThumbnailUrl(row.thumbnail_path),
       ]);
+      const { organization, credit } = decodeOrganizationAndCredit(
+        row.organization,
+      );
 
       return {
         id: row.id,
@@ -459,7 +467,8 @@ export async function fetchVideoSubmissions(): Promise<{
         category: row.category,
         title: row.title,
         instructor: row.instructor_display,
-        organization: row.organization,
+        organization,
+        credit,
         region: row.region,
         duration: row.duration || 'New',
         url,
@@ -595,6 +604,20 @@ export async function submitVideoForReviewToSupabase(params: {
   }
 
   const cleanedSteps = form.steps.map((s) => s.trim()).filter(Boolean);
+  const creditOwner = form.hasCredit ? form.creditOwner.trim() : '';
+  const normalizedCreditUrl =
+    form.hasCredit && form.creditUrl.trim()
+      ? normalizeCreditSourceUrl(form.creditUrl).url
+      : undefined;
+  const encodedOrganization = encodeOrganizationWithCredit(
+    form.org.trim(),
+    creditOwner
+      ? {
+          ownerName: creditOwner,
+          ...(normalizedCreditUrl ? { sourceUrl: normalizedCreditUrl } : {}),
+        }
+      : undefined,
+  );
 
   let inserted: VideoSubmissionRow | null = null;
   try {
@@ -605,7 +628,7 @@ export async function submitVideoForReviewToSupabase(params: {
       category: form.category,
       title: form.title.trim(),
       instructor_display: form.by.trim(),
-      organization: form.org.trim(),
+      organization: encodedOrganization,
       region: form.region,
       duration: resolvedDuration,
       storage_path: storagePath,
@@ -664,6 +687,8 @@ export async function submitVideoForReviewToSupabase(params: {
     resolveSubmissionVideoUrl(inserted.storage_path, inserted.external_video_url),
     resolveSubmissionThumbnailUrl(inserted.thumbnail_path),
   ]);
+  const { organization: decodedOrg, credit: decodedCredit } =
+    decodeOrganizationAndCredit(inserted.organization);
 
   return {
     submission: {
@@ -673,7 +698,8 @@ export async function submitVideoForReviewToSupabase(params: {
       category: inserted.category,
       title: inserted.title,
       instructor: inserted.instructor_display,
-      organization: inserted.organization,
+      organization: decodedOrg,
+      credit: decodedCredit,
       region: inserted.region,
       duration: inserted.duration || 'New',
       url: resolvedUrl || form.url,

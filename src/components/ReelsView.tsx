@@ -3,12 +3,17 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   Flag,
   Heart,
   Image as ImageIcon,
+  Maximize,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Play,
   Plus,
   RotateCcw,
@@ -23,10 +28,7 @@ import type {
   ReelSignals,
   ReelsFeedTab,
 } from '../types';
-import {
-  formatCount,
-  getProcedureGradient,
-} from '../utils/format';
+import { formatCount, getProcedureGradient } from '../utils/format';
 import { sanitizeReelRoleLabel } from '../utils/clinicalTitle';
 import { UserAvatar } from './UserAvatar';
 
@@ -105,6 +107,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
+  const stageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const ratiosRef = useRef<Map<number, number>>(new Map());
   const programmaticPauseIdsRef = useRef<Set<number>>(new Set());
   const userPausedPostIdsRef = useRef<Set<number>>(new Set());
@@ -119,10 +122,14 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     () => posts[0]?.id ?? null,
   );
   const [isContainerVisible, setIsContainerVisible] = useState(true);
-  const [isPageVisible, setIsPageVisible] = useState(
-    () => (typeof document !== 'undefined' ? !document.hidden : true),
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document !== 'undefined' ? !document.hidden : true,
   );
   const [isMuted, setIsMuted] = useState(true);
+  const [mediaFit, setMediaFit] = useState<'contain' | 'cover'>('contain');
+  const [expandedCaptionIds, setExpandedCaptionIds] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [autoplayBlockedId, setAutoplayBlockedId] = useState<number | null>(
     null,
   );
@@ -168,6 +175,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
       ? activePostId
       : posts[0]?.id ?? null;
 
+  const activeIdx = posts.findIndex((p) => p.id === effectiveActivePostId);
+
   const shouldPlay = Boolean(
     isScreenActive &&
       isContainerVisible &&
@@ -178,6 +187,18 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   shouldPlayRef.current = shouldPlay;
   const effectiveActivePostIdRef = useRef(effectiveActivePostId);
   effectiveActivePostIdRef.current = effectiveActivePostId;
+
+  const scrollToReelByIndex = useCallback((targetIndex: number) => {
+    const list = postsRef.current;
+    if (targetIndex < 0 || targetIndex >= list.length) return;
+    const targetPost = list[targetIndex];
+    const targetEl = scrollRef.current?.querySelector(
+      `[data-post-id="${targetPost.id}"]`,
+    );
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
 
   useEffect(() => {
     if (!focusedReelRequest) return;
@@ -199,6 +220,42 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
 
     return () => window.cancelAnimationFrame(frame);
   }, [focusedReelRequest, posts, onFocusedReelHandled]);
+
+  // Desktop keyboard navigation (ArrowUp / ArrowDown)
+  useEffect(() => {
+    if (!isScreenActive || posts.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        const currIdx = postsRef.current.findIndex(
+          (p) => p.id === effectiveActivePostIdRef.current,
+        );
+        if (currIdx >= 0 && currIdx < postsRef.current.length - 1) {
+          e.preventDefault();
+          scrollToReelByIndex(currIdx + 1);
+        }
+      } else if (e.key === 'ArrowUp') {
+        const currIdx = postsRef.current.findIndex(
+          (p) => p.id === effectiveActivePostIdRef.current,
+        );
+        if (currIdx > 0) {
+          e.preventDefault();
+          scrollToReelByIndex(currIdx - 1);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isScreenActive, posts.length, scrollToReelByIndex]);
 
   const attemptPlay = useCallback((postId: number, el: HTMLVideoElement) => {
     if (
@@ -268,7 +325,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     return () => window.clearTimeout(t);
   }, [floatingMilestone]);
 
-  // Flash recommendation context (e.g. "New upload in discovery pool") briefly on reel change, then dismiss
+  // Flash recommendation context briefly on reel change, then dismiss
   useEffect(() => {
     if (!isScreenActive || effectiveActivePostId === null) {
       setFloatingReason(null);
@@ -299,7 +356,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     return () => window.clearTimeout(t);
   }, [heartBurst]);
 
-  // Pause immediately when page/app goes to background (Android browser & Capacitor WebView)
+  // Pause immediately when page/app goes to background
   useEffect(() => {
     const syncVisibility = () => {
       setIsPageVisible(!document.hidden);
@@ -393,7 +450,6 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
       const pool = milestonesRef.current;
       if (pool.length === 0) return;
 
-      // Prefer a milestone matching this Reel's procedure or category, else newest unshown
       const match =
         pool.find(
           (m) =>
@@ -459,7 +515,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     const cards = root.querySelectorAll('[data-post-id]');
     cards.forEach((el) => observer.observe(el));
 
-    // Scroll fallback for Android snap-scroll settling
+    // Scroll fallback for snap-scroll settling
     let rafId: number | null = null;
     const handleScrollSync = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
@@ -550,6 +606,33 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     }
   };
 
+  const handleOpenFullscreen = (e: React.MouseEvent, postId: number) => {
+    e.stopPropagation();
+    const videoEl = videoRefs.current.get(postId) as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | undefined;
+    const stageEl = stageRefs.current.get(postId);
+
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+        return;
+      }
+      if (videoEl && typeof videoEl.requestFullscreen === 'function') {
+        void videoEl.requestFullscreen();
+      } else if (
+        videoEl &&
+        typeof videoEl.webkitEnterFullscreen === 'function'
+      ) {
+        videoEl.webkitEnterFullscreen();
+      } else if (stageEl && typeof stageEl.requestFullscreen === 'function') {
+        void stageEl.requestFullscreen();
+      }
+    } catch {
+      // ignore unsupported fullscreen requests
+    }
+  };
+
   const handleDoubleTapLike = (
     e: React.MouseEvent<HTMLElement>,
     postId: number,
@@ -561,26 +644,38 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
     onEnsureLike(postId);
   };
 
+  const toggleExpandedCaption = (postId: number) => {
+    setExpandedCaptionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(postId)) {
+        next.delete(postId);
+      } else {
+        next.add(postId);
+      }
+      return next;
+    });
+  };
+
   const hasCustomHidden =
     signals.notInterestedPostIds.length > 0 ||
     Object.keys(signals.notInterestedGenres).length > 0;
 
   return (
-    <div className="max-w-[460px] mx-auto w-full">
-      {/* Main vertical snap-scroll reels player */}
-      <div>
-        <div className="flex items-center justify-between gap-2.5 mb-3 flex-wrap">
+    <div className="w-full mx-auto max-w-[540px] lg:max-w-[1280px]">
+      {/* Compact top toolbar so the Reels stage fills maximum screen height */}
+      <div className="flex items-center justify-between gap-2.5 mb-2.5 flex-wrap">
+        <div className="flex items-center gap-3">
           <div
             role="tablist"
             aria-label="Reels feed mode"
-            className="grid grid-cols-2 bg-white/85 backdrop-blur-md border border-white/60 rounded-xl p-1 gap-1 shadow-xs"
+            className="grid grid-cols-2 bg-white/90 backdrop-blur-md border border-white/60 rounded-xl p-1 gap-1 shadow-xs"
           >
             <button
               type="button"
               role="tab"
               aria-selected={feedTab === 'for_you'}
               onClick={() => onChangeFeedTab('for_you')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[36px] transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[34px] transition-colors ${
                 feedTab === 'for_you'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-950'
@@ -593,7 +688,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
               role="tab"
               aria-selected={feedTab === 'friends'}
               onClick={() => onChangeFeedTab('friends')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[36px] transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold min-h-[34px] transition-colors ${
                 feedTab === 'friends'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-950'
@@ -602,264 +697,339 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
               Friends
             </button>
           </div>
+          {posts.length > 0 && (
+            <span className="hidden md:inline-block text-xs font-semibold text-white/90 auth-text-legible">
+              {feedTab === 'for_you'
+                ? 'Scroll or use ↑ ↓ keys for the next reel'
+                : 'Posts from your study friends and your uploads'}
+            </span>
+          )}
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {hasCustomHidden && (
+        <div className="flex items-center gap-2 shrink-0">
+          {hasCustomHidden && (
+            <button
+              type="button"
+              onClick={onResetPreferences}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-xs font-semibold text-teal-700 min-h-[38px] shadow-xs transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset hidden</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenNewPost}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[38px] shadow-sm transition-colors shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Post</span>
+          </button>
+        </div>
+      </div>
+
+      {loading && posts.length === 0 ? (
+        <div className="h-[calc(100dvh-196px)] lg:h-[calc(100dvh-132px)] min-h-[460px] rounded-2xl border border-slate-200 bg-white p-6 flex flex-col items-center justify-center text-center animate-pulse">
+          <div className="w-12 h-12 rounded-full bg-slate-200 mb-3" />
+          <div className="h-4 w-40 bg-slate-200 rounded mb-2" />
+          <div className="h-3 w-56 bg-slate-200 rounded" />
+        </div>
+      ) : error && posts.length === 0 ? (
+        <div className="h-[calc(100dvh-196px)] lg:h-[calc(100dvh-132px)] min-h-[460px] rounded-2xl border border-red-200 bg-white p-6 flex flex-col items-center justify-center text-center">
+          <div className="font-display font-bold text-base text-slate-900">
+            Unable to load Reels
+          </div>
+          <p className="text-sm text-slate-600 mt-1.5 max-w-xs">{error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-4 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      ) : posts.length === 0 ? (
+        <div className="h-[calc(100dvh-196px)] lg:h-[calc(100dvh-132px)] min-h-[460px] rounded-2xl border border-white/35 bg-slate-950/45 p-6 flex flex-col items-center justify-center text-center">
+          <div className="font-display font-extrabold text-base text-white auth-text-legible">
+            {feedTab === 'friends'
+              ? 'No posts from friends yet'
+              : hasCustomHidden
+              ? 'No posts left in this feed'
+              : 'No community Reels yet'}
+          </div>
+          <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1.5 max-w-sm">
+            {feedTab === 'friends'
+              ? 'Switch to For You to explore clinical tips across the community, or add more study friends.'
+              : hasCustomHidden
+              ? 'You hid all available posts. Reset your feed preferences to restore them.'
+              : 'Share a short clinical tip, skills-lab reflection, or procedure insight with the community.'}
+          </p>
+          <div className="mt-4 flex items-center gap-2">
+            {feedTab === 'friends' ? (
+              <button
+                type="button"
+                onClick={() => onChangeFeedTab('for_you')}
+                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
+              >
+                Open For You feed
+              </button>
+            ) : hasCustomHidden ? (
               <button
                 type="button"
                 onClick={onResetPreferences}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/85 hover:bg-white text-xs font-semibold text-teal-700 min-h-[40px] shadow-xs transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset hidden</span>
+                Reset preferences
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenNewPost}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[40px] shadow-sm transition-colors shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Post</span>
-            </button>
-          </div>
-        </div>
-
-        <p className="text-xs font-semibold text-white auth-text-legible mb-2.5">
-          {feedTab === 'for_you'
-            ? 'Double-tap to like. Swipe up for the next reel.'
-            : 'Posts from your connected study friends and your own uploads.'}
-        </p>
-
-        {loading && posts.length === 0 ? (
-          <div className="h-[420px] rounded-2xl border border-slate-200 bg-white p-6 flex flex-col items-center justify-center text-center animate-pulse">
-            <div className="w-12 h-12 rounded-full bg-slate-200 mb-3" />
-            <div className="h-4 w-40 bg-slate-200 rounded mb-2" />
-            <div className="h-3 w-56 bg-slate-200 rounded" />
-          </div>
-        ) : error && posts.length === 0 ? (
-          <div className="h-[420px] rounded-2xl border border-red-200 bg-white p-6 flex flex-col items-center justify-center text-center">
-            <div className="font-display font-bold text-base text-slate-900">
-              Unable to load Reels
-            </div>
-            <p className="text-sm text-slate-600 mt-1.5 max-w-xs">{error}</p>
-            {onRetry && (
+            ) : (
               <button
                 type="button"
-                onClick={onRetry}
-                className="mt-4 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
+                onClick={onOpenNewPost}
+                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
               >
-                Retry
+                Create first Reel
               </button>
             )}
           </div>
-        ) : posts.length === 0 ? (
-          <div className="h-[420px] rounded-2xl border border-white/35 bg-slate-950/35 p-6 flex flex-col items-center justify-center text-center">
-            <div className="font-display font-extrabold text-base text-white auth-text-legible">
-              {feedTab === 'friends'
-                ? 'No posts from friends yet'
-                : hasCustomHidden
-                ? 'No posts left in this feed'
-                : 'No community Reels yet'}
-            </div>
-            <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1.5 max-w-xs">
-              {feedTab === 'friends'
-                ? 'Switch to For You to explore clinical tips across the community, or add more study friends.'
-                : hasCustomHidden
-                ? 'You hid all available posts. Reset your feed preferences to restore them.'
-                : 'Share a short clinical tip, skills-lab reflection, or procedure insight with the community.'}
-            </p>
-            <div className="mt-4 flex items-center gap-2">
-              {feedTab === 'friends' ? (
-                <button
-                  type="button"
-                  onClick={() => onChangeFeedTab('for_you')}
-                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
-                >
-                  Open For You feed
-                </button>
-              ) : hasCustomHidden ? (
-                <button
-                  type="button"
-                  onClick={onResetPreferences}
-                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
-                >
-                  Reset preferences
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenNewPost}
-                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[40px]"
-                >
-                  Create first Reel
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div
-            ref={scrollRef}
-            className="h-[calc(100dvh-250px)] min-h-[440px] max-h-[680px] overflow-y-auto snap-y snap-mandatory rounded-2xl bg-slate-950 no-scrollbar"
-          >
-            {(() => {
-              const activeIdx = posts.findIndex(
-                (p) => p.id === effectiveActivePostId,
-              );
-              return posts.map((post, idx) => {
-                const liked = likedIds.has(`p${post.id}`);
-                const linkedVideo = post.vid
-                  ? videos.find((v) => v.id === post.vid)
-                  : undefined;
-                const showReasonPopup = Boolean(
-                  floatingReason && floatingReason.postId === post.id,
-                );
-                const showMilestone =
-                  shareEnabled &&
-                  floatingMilestone &&
-                  floatingMilestone.postId === post.id;
-                const isActive = post.id === effectiveActivePostId;
-                const isVideo =
-                  Boolean(post.url) &&
-                  !failedMediaIds.has(post.id) &&
-                  !post.isImage;
-                const preloadMode: 'auto' | 'metadata' | 'none' = isActive
-                  ? 'auto'
-                  : activeIdx >= 0 && Math.abs(idx - activeIdx) <= 1
-                  ? 'metadata'
-                  : 'none';
+        </div>
+      ) : (
+        <div
+          ref={scrollRef}
+          className="h-[calc(100dvh-196px)] sm:h-[calc(100dvh-188px)] lg:h-[calc(100dvh-132px)] min-h-[460px] lg:min-h-[540px] overflow-y-auto snap-y snap-mandatory rounded-2xl bg-slate-950 border border-white/15 shadow-2xl no-scrollbar"
+        >
+          {posts.map((post, idx) => {
+            const liked = likedIds.has(`p${post.id}`);
+            const linkedVideo = post.vid
+              ? videos.find((v) => v.id === post.vid)
+              : undefined;
+            const showReasonPopup = Boolean(
+              floatingReason && floatingReason.postId === post.id,
+            );
+            const showMilestone =
+              shareEnabled &&
+              floatingMilestone &&
+              floatingMilestone.postId === post.id;
+            const isActive = post.id === effectiveActivePostId;
+            const isVideo =
+              Boolean(post.url) &&
+              !failedMediaIds.has(post.id) &&
+              !post.isImage;
+            const hasMedia = Boolean(post.url) && !failedMediaIds.has(post.id);
+            const preloadMode: 'auto' | 'metadata' | 'none' = isActive
+              ? 'auto'
+              : activeIdx >= 0 && Math.abs(idx - activeIdx) <= 1
+              ? 'metadata'
+              : 'none';
+            const metaParts = [
+              sanitizeReelRoleLabel(post.role),
+              post.ago,
+              post.category,
+            ].filter(Boolean);
+            const isOwner = Boolean(currentUserId && post.authorId === currentUserId);
+            const canDelete = Boolean((isOwner || canModerate) && onDeletePost);
+            const isCaptionExpanded = expandedCaptionIds.has(post.id);
 
-                return (
-                  <section
-                    key={post.id}
-                    data-post-id={post.id}
-                    onDoubleClick={(e) => handleDoubleTapLike(e, post.id)}
-                    className="relative h-full w-full snap-start overflow-hidden text-white flex flex-col justify-end select-none"
-                    style={{ background: getProcedureGradient(post.hue || 215) }}
-                  >
-                    {post.url &&
-                      !failedMediaIds.has(post.id) &&
-                      (post.isImage ? (
-                        <img
-                          src={post.url}
-                          alt={post.caption || 'Community post'}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedMediaIds((prev) =>
-                              new Set(prev).add(post.id),
-                            )
+            return (
+              <section
+                key={post.id}
+                data-post-id={post.id}
+                className="relative h-full w-full snap-start overflow-hidden text-white flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] bg-slate-950 select-none"
+              >
+                {/* Media Stage (100% unobstructed on desktop; cleanly separated from footer on mobile) */}
+                <div
+                  ref={(el) => {
+                    if (el) {
+                      stageRefs.current.set(post.id, el);
+                    } else {
+                      stageRefs.current.delete(post.id);
+                    }
+                  }}
+                  onDoubleClick={(e) => handleDoubleTapLike(e, post.id)}
+                  className="relative flex-1 lg:h-full min-h-0 w-full overflow-hidden flex items-center justify-center bg-black"
+                  style={
+                    hasMedia
+                      ? undefined
+                      : { background: getProcedureGradient(post.hue || 215) }
+                  }
+                >
+                  {hasMedia &&
+                    (post.isImage ? (
+                      <img
+                        src={post.url}
+                        alt={post.caption || 'Community post'}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedMediaIds((prev) =>
+                            new Set(prev).add(post.id),
+                          )
+                        }
+                        className={`w-full h-full ${
+                          mediaFit === 'cover' ? 'object-cover' : 'object-contain'
+                        }`}
+                      />
+                    ) : (
+                      <video
+                        ref={(el) => {
+                          if (el) {
+                            videoRefs.current.set(post.id, el);
+                          } else {
+                            videoRefs.current.delete(post.id);
                           }
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      ) : (
-                        <video
-                          ref={(el) => {
-                            if (el) {
-                              videoRefs.current.set(post.id, el);
-                            } else {
-                              videoRefs.current.delete(post.id);
-                            }
-                          }}
-                          src={post.url}
-                          controls
-                          playsInline
-                          loop
-                          muted={isMuted}
-                          preload={preloadMode}
-                          onCanPlay={(e) => {
-                            if (
-                              isActive &&
-                              shouldPlay &&
-                              !userPausedPostIdsRef.current.has(post.id) &&
-                              e.currentTarget.paused
-                            ) {
-                              attemptPlay(post.id, e.currentTarget);
-                            }
-                          }}
-                          onPlay={(e) => {
-                            if (!shouldPlay || !isActive) {
-                              programmaticPauseIdsRef.current.add(post.id);
-                              e.currentTarget.pause();
-                              return;
-                            }
-                            userPausedPostIdsRef.current.delete(post.id);
-                            setAutoplayBlockedId((prev) =>
-                              prev === post.id ? null : prev,
-                            );
-                          }}
-                          onPause={() => {
-                            if (programmaticPauseIdsRef.current.has(post.id)) {
-                              programmaticPauseIdsRef.current.delete(post.id);
-                              return;
-                            }
-                            if (shouldPlay && isActive) {
-                              userPausedPostIdsRef.current.add(post.id);
-                            }
-                          }}
-                          onVolumeChange={(e) => {
-                            if (!isActive) return;
-                            const nextMuted =
-                              e.currentTarget.muted ||
-                              e.currentTarget.volume === 0;
-                            if (nextMuted !== isMutedRef.current) {
-                              isMutedRef.current = nextMuted;
-                              setIsMuted(nextMuted);
-                            }
-                          }}
-                          onError={() =>
-                            setFailedMediaIds((prev) =>
-                              new Set(prev).add(post.id),
-                            )
+                        }}
+                        src={post.url}
+                        controls
+                        playsInline
+                        loop
+                        muted={isMuted}
+                        preload={preloadMode}
+                        onCanPlay={(e) => {
+                          if (
+                            isActive &&
+                            shouldPlay &&
+                            !userPausedPostIdsRef.current.has(post.id) &&
+                            e.currentTarget.paused
+                          ) {
+                            attemptPlay(post.id, e.currentTarget);
                           }
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      ))}
+                        }}
+                        onPlay={(e) => {
+                          if (!shouldPlay || !isActive) {
+                            programmaticPauseIdsRef.current.add(post.id);
+                            e.currentTarget.pause();
+                            return;
+                          }
+                          userPausedPostIdsRef.current.delete(post.id);
+                          setAutoplayBlockedId((prev) =>
+                            prev === post.id ? null : prev,
+                          );
+                        }}
+                        onPause={() => {
+                          if (programmaticPauseIdsRef.current.has(post.id)) {
+                            programmaticPauseIdsRef.current.delete(post.id);
+                            return;
+                          }
+                          if (shouldPlay && isActive) {
+                            userPausedPostIdsRef.current.add(post.id);
+                          }
+                        }}
+                        onVolumeChange={(e) => {
+                          if (!isActive) return;
+                          const nextMuted =
+                            e.currentTarget.muted ||
+                            e.currentTarget.volume === 0;
+                          if (nextMuted !== isMutedRef.current) {
+                            isMutedRef.current = nextMuted;
+                            setIsMuted(nextMuted);
+                          }
+                        }}
+                        onError={() =>
+                          setFailedMediaIds((prev) =>
+                            new Set(prev).add(post.id),
+                          )
+                        }
+                        className={`w-full h-full bg-black ${
+                          mediaFit === 'cover' ? 'object-cover' : 'object-contain'
+                        }`}
+                      />
+                    ))}
 
-                    {isVideo && (
-                      <button
-                        type="button"
-                        onClick={(e) => toggleMute(e, post.id)}
-                        aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-                        title={isMuted ? 'Tap to unmute' : 'Mute audio'}
-                        className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-xs text-white flex items-center justify-center transition-colors"
-                      >
-                        {isMuted ? (
-                          <VolumeX className="w-4 h-4" />
+                  {!hasMedia && (
+                    <div className="flex items-center justify-center pointer-events-none">
+                      <div className="w-16 h-16 rounded-full bg-white/15 backdrop-blur-xs flex items-center justify-center">
+                        {post.kind === 'photo' ? (
+                          <ImageIcon className="w-7 h-7 text-white/90" />
                         ) : (
-                          <Volume2 className="w-4 h-4" />
+                          <Play className="w-7 h-7 text-white/90 ml-0.5 fill-current" />
                         )}
-                      </button>
-                    )}
+                      </div>
+                    </div>
+                  )}
 
-                    {isVideo && isActive && autoplayBlockedId === post.id && (
+                  {/* Top-right compact stage controls (Fit/Fill, Fullscreen, Mute) */}
+                  {hasMedia && (
+                    <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          userPausedPostIdsRef.current.delete(post.id);
-                          const el = videoRefs.current.get(post.id);
-                          if (el) attemptPlay(post.id, el);
+                          setMediaFit((prev) =>
+                            prev === 'contain' ? 'cover' : 'contain',
+                          );
                         }}
-                        aria-label="Play Reel"
-                        className="absolute inset-0 z-[15] flex items-center justify-center bg-black/20"
+                        aria-label={
+                          mediaFit === 'contain'
+                            ? 'Fill frame'
+                            : 'Show full video without cropping'
+                        }
+                        title={
+                          mediaFit === 'contain'
+                            ? 'Fill frame'
+                            : 'Fit full video'
+                        }
+                        className="h-9 px-2.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-xs border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
                       >
-                        <span className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-xs flex items-center justify-center text-white">
-                          <Play className="w-7 h-7 ml-0.5 fill-current" />
-                        </span>
+                        {mediaFit === 'contain' ? (
+                          <>
+                            <Maximize2 className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Fill</span>
+                          </>
+                        ) : (
+                          <>
+                            <Minimize2 className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Fit full</span>
+                          </>
+                        )}
                       </button>
-                    )}
 
-                    {(!post.url || failedMediaIds.has(post.id)) && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-16 h-16 rounded-full bg-white/15 backdrop-blur-xs flex items-center justify-center">
-                          {post.kind === 'photo' ? (
-                            <ImageIcon className="w-7 h-7 text-white/90" />
-                          ) : (
-                            <Play className="w-7 h-7 text-white/90 ml-0.5 fill-current" />
-                          )}
-                        </div>
-                      </div>
-                    )}
+                      {isVideo && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => toggleMute(e, post.id)}
+                            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                            title={isMuted ? 'Tap to unmute' : 'Mute audio'}
+                            className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-xs border border-white/15 text-white flex items-center justify-center transition-colors"
+                          >
+                            {isMuted ? (
+                              <VolumeX className="w-4 h-4" />
+                            ) : (
+                              <Volume2 className="w-4 h-4" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenFullscreen(e, post.id)}
+                            aria-label="Open fullscreen"
+                            title="Fullscreen"
+                            className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-xs border border-white/15 text-white flex items-center justify-center transition-colors"
+                          >
+                            <Maximize className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {isVideo && isActive && autoplayBlockedId === post.id && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        userPausedPostIdsRef.current.delete(post.id);
+                        const el = videoRefs.current.get(post.id);
+                        if (el) attemptPlay(post.id, el);
+                      }}
+                      aria-label="Play Reel"
+                      className="absolute inset-0 z-[15] flex items-center justify-center bg-black/25"
+                    >
+                      <span className="w-16 h-16 rounded-full bg-black/70 backdrop-blur-xs flex items-center justify-center text-white shadow-lg">
+                        <Play className="w-7 h-7 ml-0.5 fill-current" />
+                      </span>
+                    </button>
+                  )}
 
                   {/* Double-tap heart pop-up */}
                   {heartBurst && heartBurst.postId === post.id && (
@@ -872,11 +1042,11 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     </div>
                   )}
 
-                  {/* Ephemeral non-blocking Practice Score Pop-up (fades out automatically) */}
+                  {/* Ephemeral Practice Score Pop-up */}
                   {showMilestone && floatingMilestone && (
                     <div
                       key={floatingMilestone.key}
-                      className={`pointer-events-none absolute left-3 right-16 z-20 animate-float-fade ${
+                      className={`pointer-events-none absolute left-3 right-36 z-20 animate-float-fade ${
                         showReasonPopup ? 'top-12' : 'top-3'
                       }`}
                     >
@@ -893,11 +1063,11 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     </div>
                   )}
 
-                  {/* Ephemeral discovery/recommendation flash pop-up (disappears automatically so it never blocks video) */}
+                  {/* Ephemeral discovery flash */}
                   {showReasonPopup && floatingReason && (
                     <div
                       key={floatingReason.key}
-                      className="absolute top-3 left-3 right-16 z-20 pointer-events-none animate-float-fade"
+                      className="absolute top-3 left-3 right-36 z-20 pointer-events-none animate-float-fade"
                     >
                       <span className="inline-block text-[11px] font-semibold text-white bg-slate-950/75 backdrop-blur-xs border border-white/20 px-3 py-1 rounded-lg shadow-md">
                         {floatingReason.label}
@@ -905,124 +1075,18 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                     </div>
                   )}
 
-                  {/* Bottom Scrim & Metadata */}
-                  <div className="relative z-10 p-4 pr-20 pt-16 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => onOpenProfile(post.by, post.authorId)}
-                        title="View profile"
-                        className="font-display font-bold text-sm hover:underline"
-                      >
-                        {post.by}
-                      </button>
-                      {post.verified && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Verified
-                        </span>
-                      )}
-                    </div>
-                    {(() => {
-                      const metaParts = [
-                        sanitizeReelRoleLabel(post.role),
-                        post.ago,
-                        post.category,
-                      ].filter(Boolean);
-                      return metaParts.length > 0 ? (
-                        <div className="text-xs text-white/80 mt-0.5">
-                          {metaParts.join(' · ')}
-                        </div>
-                      ) : null;
-                    })()}
-                    {post.caption && (
-                      <p className="text-sm text-white mt-2 leading-snug">
-                        {post.caption}
-                      </p>
-                    )}
-                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5">
-                      {post.genre && (
-                        <span className="text-xs text-teal-300 font-medium">
-                          {post.genre}
-                        </span>
-                      )}
-                      {linkedVideo && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onTryProcedure(linkedVideo.id, post.id)
-                          }
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-white bg-teal-600/90 hover:bg-teal-500 px-2.5 py-1 rounded-lg transition-colors"
-                        >
-                          <span>Practice: {linkedVideo.title}</span>
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
-                      )}
-                      {currentUserId &&
-                        post.authorId === currentUserId &&
-                        onEditPost && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              onEditPost(post);
-                            }}
-                            className="text-xs font-medium text-white/85 hover:text-white underline"
-                          >
-                            Edit
-                          </button>
-                        )}
-                      {((currentUserId && post.authorId === currentUserId) ||
-                        canModerate) &&
-                        onDeletePost &&
-                        (confirmDeleteId === post.id ? (
-                          <span className="inline-flex items-center gap-2 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteId(null);
-                                onDeletePost(post);
-                              }}
-                              className="font-semibold text-rose-300 hover:text-rose-200 underline"
-                            >
-                              Confirm delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-white/75 hover:text-white"
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(post.id)}
-                            className="text-xs font-medium text-rose-300/90 hover:text-rose-200 underline"
-                          >
-                            Delete
-                          </button>
-                        ))}
-                    </div>
-                    <div className="text-[11px] text-white/70 mt-1.5">
-                      Community post, not reviewed. Not clinical guidance.
-                    </div>
-                  </div>
-
-                  {/* Right Action Column */}
-                  <div className="absolute right-3 bottom-4 z-10 flex flex-col items-center gap-3">
+                  {/* Mobile-only floating right action rail (elevated clear of native video scrubber) */}
+                  <div className="lg:hidden absolute right-2.5 bottom-14 z-20 flex flex-col items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => onOpenProfile(post.by, post.authorId)}
                       aria-label={`View ${post.by}'s profile`}
-                      title="View profile"
                       className="rounded-full hover:ring-2 hover:ring-teal-300 transition-shadow"
                     >
                       <UserAvatar
                         name={post.by}
                         userId={post.authorId}
-                        sizeClass="w-11 h-11 text-xs"
+                        sizeClass="w-10 h-10 text-xs"
                         className="border-2 border-white rounded-full shadow-sm"
                       />
                     </button>
@@ -1032,10 +1096,10 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                       onClick={() => onToggleLike(post.id)}
                       aria-pressed={liked}
                       aria-label="Like"
-                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[44px]"
+                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[40px] drop-shadow"
                     >
                       <Heart
-                        className={`w-6 h-6 drop-shadow ${
+                        className={`w-6 h-6 ${
                           liked ? 'fill-rose-400 text-rose-400' : 'text-white'
                         }`}
                       />
@@ -1048,37 +1112,27 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                       type="button"
                       onClick={() => onOpenComments(post.id)}
                       aria-label="Comments"
-                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[44px]"
+                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[40px] drop-shadow"
                     >
-                      <MessageSquare className="w-6 h-6 drop-shadow" />
-                      <span className="tabular-nums">
-                        {post.comments.length}
-                      </span>
+                      <MessageSquare className="w-6 h-6" />
+                      <span className="tabular-nums">{post.comments.length}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onOpenShare(post.id)}
                       aria-label="Share with a friend"
-                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[44px]"
+                      className="flex flex-col items-center gap-0.5 text-[11px] font-semibold min-w-[40px] drop-shadow"
                     >
-                      <Share2 className="w-6 h-6 drop-shadow" />
+                      <Share2 className="w-6 h-6" />
                       <span>Share</span>
                     </button>
-
-                    <div className="flex flex-col items-center gap-0.5 text-[11px] font-semibold opacity-90">
-                      <Eye className="w-5 h-5" />
-                      <span className="tabular-nums">
-                        {formatCount(post.views)}
-                      </span>
-                    </div>
 
                     <button
                       type="button"
                       onClick={() => onNotInterested(post)}
                       aria-label="Not interested"
-                      title="Not interested"
-                      className="flex flex-col items-center gap-0.5 text-[10px] font-semibold min-w-[44px] opacity-85 hover:opacity-100"
+                      className="flex flex-col items-center gap-0.5 text-[10px] font-semibold min-w-[40px] opacity-90 drop-shadow"
                     >
                       <EyeOff className="w-4 h-4" />
                       <span>Hide</span>
@@ -1088,31 +1142,347 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                       type="button"
                       onClick={() => onOpenReport(post.id)}
                       aria-label="Report"
-                      className="flex flex-col items-center gap-0.5 text-[10px] font-semibold min-w-[44px] opacity-85 hover:opacity-100"
+                      className="flex flex-col items-center gap-0.5 text-[10px] font-semibold min-w-[40px] opacity-90 drop-shadow"
                     >
                       <Flag className="w-4 h-4" />
                       <span>Report</span>
                     </button>
                   </div>
-                </section>
-                );
-              });
-            })()}
-          </div>
-        )}
-        {hasMore && onLoadMore && (
-          <div className="mt-3 text-center">
-            <button
-              type="button"
-              disabled={loadingMore}
-              onClick={onLoadMore}
-              className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-800 min-h-[38px] transition-colors"
-            >
-              {loadingMore ? 'Loading more…' : 'Load more reels'}
-            </button>
-          </div>
-        )}
-      </div>
+                </div>
+
+                {/* Mobile-only clean footer below media (never overlaps video playback bar) */}
+                <div className="lg:hidden shrink-0 bg-slate-950/95 border-t border-white/10 px-3.5 py-2.5 select-text">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenProfile(post.by, post.authorId)}
+                        className="font-display font-bold text-sm text-white hover:underline truncate"
+                      >
+                        {post.by}
+                      </button>
+                      {post.verified && (
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-300 shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Verified
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums shrink-0">
+                      <Eye className="w-3.5 h-3.5" />
+                      {formatCount(post.views)}
+                    </span>
+                  </div>
+
+                  {metaParts.length > 0 && (
+                    <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                      {metaParts.join(' · ')}
+                    </div>
+                  )}
+
+                  {post.caption && (
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandedCaption(post.id)}
+                      className={`mt-1.5 text-left text-xs text-slate-100 leading-snug block w-full ${
+                        isCaptionExpanded ? '' : 'line-clamp-2'
+                      }`}
+                    >
+                      {post.caption}
+                    </button>
+                  )}
+
+                  <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 mt-2">
+                    {post.genre && (
+                      <span className="text-[11px] text-teal-300 font-medium">
+                        {post.genre}
+                      </span>
+                    )}
+                    {linkedVideo && (
+                      <button
+                        type="button"
+                        onClick={() => onTryProcedure(linkedVideo.id, post.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-white bg-teal-600 hover:bg-teal-500 px-2.5 py-1 rounded-lg transition-colors"
+                      >
+                        <span>Practice: {linkedVideo.title}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    {isOwner && onEditPost && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          onEditPost(post);
+                        }}
+                        className="text-[11px] font-medium text-white/80 hover:text-white underline"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {canDelete &&
+                      (confirmDeleteId === post.id ? (
+                        <span className="inline-flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onDeletePost?.(post);
+                            }}
+                            className="font-semibold text-rose-300 hover:text-rose-200 underline"
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-white/75 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(post.id)}
+                          className="text-[11px] font-medium text-rose-300/90 hover:text-rose-200 underline"
+                        >
+                          Delete
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                {/* Desktop/Laptop Dedicated Side Panel (info, full caption, nav arrows & actions) */}
+                <aside className="hidden lg:flex flex-col h-full bg-slate-900/95 border-l border-white/10 text-white overflow-hidden select-text">
+                  {/* Reel switcher header */}
+                  <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-xs font-mono tabular-nums text-slate-400">
+                      Reel {idx + 1} of {posts.length}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => scrollToReelByIndex(idx - 1)}
+                        aria-label="Previous reel"
+                        title="Previous reel (↑)"
+                        className="w-8 h-8 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center text-white transition-colors"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx >= posts.length - 1}
+                        onClick={() => scrollToReelByIndex(idx + 1)}
+                        aria-label="Next reel"
+                        title="Next reel (↓)"
+                        className="w-8 h-8 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center text-white transition-colors"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Author + Caption scrollable body */}
+                  <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(post.by, post.authorId)}
+                      className="w-full flex items-center gap-3 text-left group"
+                    >
+                      <UserAvatar
+                        name={post.by}
+                        userId={post.authorId}
+                        sizeClass="w-11 h-11 text-xs"
+                        className="border-2 border-white/80 rounded-full shrink-0 group-hover:border-teal-300 transition-colors"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-display font-bold text-sm text-white group-hover:text-teal-300 transition-colors truncate">
+                            {post.by}
+                          </span>
+                          {post.verified && (
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-300">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Verified
+                            </span>
+                          )}
+                        </div>
+                        {metaParts.length > 0 && (
+                          <div className="text-xs text-slate-400 mt-0.5 truncate">
+                            {metaParts.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    {post.caption && (
+                      <p className="text-sm text-slate-100 leading-relaxed whitespace-pre-wrap">
+                        {post.caption}
+                      </p>
+                    )}
+
+                    {post.genre && (
+                      <div className="text-xs font-semibold text-teal-300">
+                        {post.genre}
+                      </div>
+                    )}
+
+                    {linkedVideo && (
+                      <button
+                        type="button"
+                        onClick={() => onTryProcedure(linkedVideo.id, post.id)}
+                        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition-colors"
+                      >
+                        <span className="truncate">
+                          Practice: {linkedVideo.title}
+                        </span>
+                        <ArrowRight className="w-4 h-4 shrink-0" />
+                      </button>
+                    )}
+
+                    {(isOwner || canDelete) && (
+                      <div className="flex items-center gap-3 pt-1">
+                        {isOwner && onEditPost && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onEditPost(post);
+                            }}
+                            className="text-xs font-medium text-slate-300 hover:text-white underline"
+                          >
+                            Edit post
+                          </button>
+                        )}
+                        {canDelete &&
+                          (confirmDeleteId === post.id ? (
+                            <span className="inline-flex items-center gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  onDeletePost?.(post);
+                                }}
+                                className="font-semibold text-rose-300 hover:text-rose-200 underline"
+                              >
+                                Confirm delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-slate-400 hover:text-white"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(post.id)}
+                              className="text-xs font-medium text-rose-300/90 hover:text-rose-200 underline"
+                            >
+                              Delete
+                            </button>
+                          ))}
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-slate-400 leading-relaxed pt-2 border-t border-white/10">
+                      Community post, not clinically reviewed. Double-tap the
+                      video to like.
+                    </p>
+                  </div>
+
+                  {/* Action Footer */}
+                  <div className="px-5 py-4 border-t border-white/10 bg-slate-950/60 space-y-2.5 shrink-0">
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onToggleLike(post.id)}
+                        aria-pressed={liked}
+                        className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          liked
+                            ? 'border-rose-400/50 bg-rose-500/15 text-rose-300'
+                            : 'border-white/10 bg-white/5 hover:bg-white/10 text-white'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            liked ? 'fill-rose-400 text-rose-400' : ''
+                          }`}
+                        />
+                        <span className="tabular-nums">
+                          {formatCount(post.likes + (liked ? 1 : 0))}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenComments(post.id)}
+                        className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-white text-xs font-semibold transition-colors"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                        <span className="tabular-nums">
+                          {post.comments.length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenShare(post.id)}
+                        className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-white text-xs font-semibold transition-colors"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-400 pt-0.5">
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Eye className="w-3.5 h-3.5" />
+                        {formatCount(post.views)} views
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onNotInterested(post)}
+                          className="inline-flex items-center gap-1 hover:text-white transition-colors"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>Hide</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenReport(post.id)}
+                          className="inline-flex items-center gap-1 hover:text-rose-300 transition-colors"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>Report</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </aside>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {hasMore && onLoadMore && (
+        <div className="mt-2.5 text-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-800 min-h-[38px] transition-colors"
+          >
+            {loadingMore ? 'Loading more…' : 'Load more reels'}
+          </button>
+        </div>
+      )}
     </div>
   );
 };

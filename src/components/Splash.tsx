@@ -35,7 +35,7 @@ export const Splash: React.FC<SplashProps> = ({ fadingOut = false }) => {
         />
         <path
           className="cross"
-          d="M131 31 H157 V57 H183 V83 H157 V110 H131 V83 H104 V57 H131 Z"
+          d="M111 31 H137 V57 H163 V83 H137 V110 H111 V83 H85 V57 H111 Z"
           fill="#fff"
         />
         <g

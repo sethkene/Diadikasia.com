@@ -90,6 +90,7 @@ import {
   resolveUserDisplayTitle,
   sanitizeClinicalTitle,
 } from './utils/clinicalTitle';
+import { normalizeCreditSourceUrl } from './utils/videoCredit';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAuthoritativeMyProfile,
@@ -2126,7 +2127,7 @@ export default function App() {
         return false;
       }
       if (!q) return true;
-      return `${v.title} ${v.instructor} ${v.organization}`
+      return `${v.title} ${v.instructor} ${v.organization} ${v.credit?.ownerName || ''}`
         .toLowerCase()
         .includes(q);
     });
@@ -2761,7 +2762,27 @@ export default function App() {
     if (!f.title.trim()) errors.push('Add a procedure title.');
     if (!f.by.trim()) errors.push('Add your name and credentials.');
     if (!f.org.trim()) errors.push('Add your school, hospital or organization.');
-    if (!f.ownsRights) errors.push('Confirm you own the rights to this video.');
+    let normalizedCreditUrl: string | undefined;
+    if (f.hasCredit) {
+      if (!f.creditOwner.trim()) {
+        errors.push('Add the original video owner or turn off the credit toggle.');
+      }
+      if (f.creditUrl.trim()) {
+        const urlCheck = normalizeCreditSourceUrl(f.creditUrl);
+        if (urlCheck.error) {
+          errors.push(urlCheck.error);
+        } else {
+          normalizedCreditUrl = urlCheck.url;
+        }
+      }
+    }
+    if (!f.ownsRights) {
+      errors.push(
+        f.hasCredit
+          ? 'Confirm you have permission to share this video with credit.'
+          : 'Confirm you own the rights to this video.',
+      );
+    }
     if (!f.patientConsent) {
       errors.push(
         'Confirm no patient is identifiable, or that you hold written consent.',
@@ -2830,6 +2851,7 @@ export default function App() {
     }
 
     const id = nextIdRef.current++;
+    const creditOwner = f.hasCredit ? f.creditOwner.trim() : '';
     const newSubmission: SubmissionItem = {
       id,
       submittedByEmail: user.email,
@@ -2838,6 +2860,12 @@ export default function App() {
       title: f.title.trim(),
       instructor: f.by.trim(),
       organization: f.org.trim(),
+      credit: creditOwner
+        ? {
+            ownerName: creditOwner,
+            ...(normalizedCreditUrl ? { sourceUrl: normalizedCreditUrl } : {}),
+          }
+        : undefined,
       region: f.region,
       duration: 'New',
       url: f.url,
@@ -3022,6 +3050,7 @@ export default function App() {
           title: item.title,
           instructor: item.instructor,
           organization: item.organization,
+          credit: item.credit,
           region: item.region,
           duration: item.duration,
           steps: item.steps,
@@ -4786,7 +4815,7 @@ export default function App() {
           <div
             role="group"
             aria-label="Procedure type"
-            className="grid grid-cols-2 sm:inline-flex bg-white/85 backdrop-blur-md border border-white/60 shadow-xs rounded-xl p-1 gap-1"
+            className="grid grid-cols-2 sm:inline-flex bg-white/95 border border-slate-200/90 shadow-2xs rounded-xl p-1 gap-1"
           >
             {(['nursing', 'surgical'] as Discipline[]).map((k) => {
               const active = discipline === k;
@@ -4818,7 +4847,7 @@ export default function App() {
             aria-label="Region"
             className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0"
           >
-            <span className="text-xs font-bold text-white auth-text-legible mr-1 shrink-0">
+            <span className="text-xs font-semibold text-slate-600 mr-1 shrink-0">
               Region
             </span>
             {(['All', ...REGIONS] as RegionFilter[]).map((r) => {
@@ -4832,7 +4861,7 @@ export default function App() {
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                     active
                       ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                      : 'bg-white/92 backdrop-blur-xs border-white/70 text-slate-800 hover:bg-white shadow-xs'
+                      : 'bg-white border-slate-200/90 text-slate-700 hover:border-teal-300 hover:bg-teal-50/40 shadow-2xs'
                   }`}
                 >
                   {r}
@@ -4857,7 +4886,7 @@ export default function App() {
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors min-h-[38px] ${
                     active
                       ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                      : 'bg-white/92 backdrop-blur-xs border-white/70 text-slate-800 hover:bg-white shadow-xs'
+                      : 'bg-white border-slate-200/90 text-slate-700 hover:border-teal-300 hover:bg-teal-50/40 shadow-2xs'
                   }`}
                 >
                   {cat === 'All' ? 'All categories' : cat}
@@ -4919,11 +4948,11 @@ export default function App() {
 
     if (displayedVideos.length === 0) {
       return (
-        <div className="bg-slate-950/35 border border-white/35 rounded-2xl p-6 max-w-lg">
-          <div className="font-display font-extrabold text-base text-white auth-text-legible">
+        <div className="bg-white/95 border border-slate-200 rounded-2xl p-6 max-w-lg shadow-2xs">
+          <div className="font-display font-bold text-base text-slate-900">
             No videos here yet
           </div>
-          <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1">
+          <p className="text-sm text-slate-600 mt-1">
             Nothing is published for this region and category. Verified
             instructors can add the first one.
           </p>
@@ -4973,7 +5002,17 @@ export default function App() {
     <>
       {showSplash && <Splash fadingOut={splashFadingOut} />}
       {authBgMounted && <AuthMediaBackground fadingOut={authBgFadingOut} />}
-      {!authBgMounted && <AppAmbientBackground />}
+      {!authBgMounted && (
+        <AppAmbientBackground
+          variant={
+            activeTab === 'reels'
+              ? 'reels'
+              : activeTab === 'friends' || activeTab === 'me'
+              ? 'social'
+              : 'study'
+          }
+        />
+      )}
       <div
         className={`relative z-10 min-h-screen flex flex-col${
           authBgFadingOut ? ' auth-app-enter' : ''
@@ -5069,22 +5108,28 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-5 pb-24 md:pb-12">
+      <main
+        className={`flex-1 w-full mx-auto ${
+          activeTab === 'reels'
+            ? 'max-w-[1400px] px-2 sm:px-4 pt-2 pb-20 md:py-3 md:pb-4'
+            : 'max-w-7xl px-4 py-5 pb-24 md:pb-12'
+        }`}
+      >
         {renderWorkspaceToolbar()}
 
         {activeTab === 'home' && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h1 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible">
+              <h1 className="text-xs font-bold uppercase tracking-wider text-slate-600">
                 {discipline === 'nursing' ? 'Nursing' : 'Surgical'} procedures
               </h1>
-              <span className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible tabular-nums">
+              <span className="text-xs font-semibold text-slate-500 tabular-nums">
                 {displayedVideos.length} videos
               </span>
             </div>
             {renderProcedureGrid()}
             {!isSupabaseConfigured && (
-              <p className="text-xs font-semibold text-white/90 auth-text-legible pt-2">
+              <p className="text-xs font-medium text-slate-500 pt-2">
                 Sample content for demonstration only.
               </p>
             )}
@@ -5096,7 +5141,7 @@ export default function App() {
             <div className="max-w-xl">
               <label
                 htmlFor="explore-search"
-                className="block text-xs font-extrabold text-white auth-text-legible mb-1.5"
+                className="block text-xs font-bold text-slate-700 mb-1.5"
               >
                 Search procedures, instructors or schools
               </label>
@@ -5106,9 +5151,9 @@ export default function App() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="e.g. catheter, suturing"
-                className="w-full border border-white/75 bg-white/95 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
-              <p className="text-xs font-semibold text-white/95 auth-text-legible mt-1.5">
+              <p className="text-xs font-medium text-slate-600 mt-1.5">
                 Searching {discipline} videos,{' '}
                 {regionFilter === 'All'
                   ? 'all regions'

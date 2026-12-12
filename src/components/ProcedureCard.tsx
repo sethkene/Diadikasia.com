@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Copyright } from 'lucide-react';
 import type { ProcedureVideo } from '../types';
 import { formatCount, formatDaysAgo } from '../utils/format';
 import { ProcedureThumbnail } from './BrandLogo';
@@ -60,6 +60,23 @@ export const ProcedureCard: React.FC<ProcedureCardProps> = ({
           )}{' '}
           · {video.organization}
         </div>
+        {video.credit?.ownerName && (
+          <div
+            className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 min-w-0"
+            title={`Video credit: ${video.credit.ownerName}`}
+          >
+            <Copyright
+              className="w-3 h-3 text-teal-600/80 shrink-0"
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              Credit:{' '}
+              <span className="font-medium text-slate-700">
+                {video.credit.ownerName}
+              </span>
+            </span>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => onOpen(video.id)}

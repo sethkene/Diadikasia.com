@@ -27,7 +27,7 @@ export const BrandMark: React.FC<{ width?: number; className?: string }> = ({
         d="M50 3L94 14V60C94 90 72 106 50 117C28 106 6 90 6 60V14Z"
         fill={`url(#${gradId})`}
       />
-      <path d="M52 14h10v9h9v10h-9v9H52v-9h-9V23h9z" fill="#fff" />
+      <path d="M45 14h10v9h9v10h-9v9H45v-9h-9V23h9z" fill="#fff" />
       <g
         fill="none"
         stroke="#fff"

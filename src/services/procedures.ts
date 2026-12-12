@@ -12,6 +12,7 @@ import type {
 } from '../types';
 
 import { extractVideoThumbnail } from '../utils/videoThumbnail';
+import { decodeOrganizationAndCredit } from '../utils/videoCredit';
 
 export const PROCEDURE_VIDEO_BUCKET = 'procedures-public';
 export const SUBMISSION_THUMBNAIL_BUCKET = 'procedure-submission-thumbnails';
@@ -145,6 +146,7 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
   const daysAgo = Number.isNaN(createdMs)
     ? 0
     : Math.max(0, Math.floor((Date.now() - createdMs) / 86400000));
+  const { organization, credit } = decodeOrganizationAndCredit(row.organization);
 
   return {
     id: row.id,
@@ -153,7 +155,8 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
     category: row.category,
     title: row.title,
     instructor: row.instructor_display,
-    organization: row.organization,
+    organization,
+    credit,
     region: row.region,
     duration: row.duration || 'New',
     steps: Array.isArray(row.steps) ? row.steps.map((s) => String(s)) : [],

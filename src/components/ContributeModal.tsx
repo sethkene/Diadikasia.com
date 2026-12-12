@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { UploadCloud } from 'lucide-react';
+import { Copyright, Link2, UploadCloud } from 'lucide-react';
 import { CATEGORIES, REGIONS } from '../data/seed';
 import type { ContributeForm, Discipline, Region } from '../types';
 
@@ -319,7 +319,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                   htmlFor="contrib-by"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Your name and credentials
+                  {form.hasCredit
+                    ? 'Your name and credentials (uploader)'
+                    : 'Your name and credentials'}
                 </label>
                 <input
                   id="contrib-by"
@@ -349,6 +351,118 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                 />
               </div>
 
+              {/* Optional original video owner credit (pilot / third-party videos) */}
+              <div className="pt-1 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Copyright
+                      className="w-4 h-4 text-teal-600 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800">
+                        Credit original video owner
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                        Turn on if this video was created by someone else (e.g. pilot or third-party video).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.hasCredit}
+                    aria-label="Credit original video owner"
+                    disabled={submitting}
+                    onClick={() =>
+                      onChange({
+                        ...form,
+                        hasCredit: !form.hasCredit,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 disabled:opacity-50 ${
+                      form.hasCredit ? 'bg-teal-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                        form.hasCredit ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {form.hasCredit && (
+                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="contrib-credit-owner"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Original owner / creator
+                      </label>
+                      <input
+                        id="contrib-credit-owner"
+                        type="text"
+                        disabled={submitting}
+                        maxLength={120}
+                        value={form.creditOwner}
+                        onChange={(e) =>
+                          onChange({ ...form, creditOwner: e.target.value })
+                        }
+                        placeholder="e.g. WHO Clinical Skills, Osmosis, or Dr. Jane Doe"
+                        className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="contrib-credit-url"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Original source link{' '}
+                        <span className="font-normal text-slate-400">
+                          (optional)
+                        </span>
+                      </label>
+                      <div className="relative">
+                        <Link2
+                          className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="contrib-credit-url"
+                          type="url"
+                          disabled={submitting}
+                          maxLength={300}
+                          value={form.creditUrl}
+                          onChange={(e) =>
+                            onChange({ ...form, creditUrl: e.target.value })
+                          }
+                          placeholder="https://youtube.com/... or website URL"
+                          className="w-full border border-slate-300 bg-white rounded-xl pl-9 pr-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
+                        />
+                      </div>
+                    </div>
+
+                    {form.creditOwner.trim() && (
+                      <div className="flex items-center gap-1.5 pt-1 text-[11px] text-slate-500">
+                        <Copyright
+                          className="w-3 h-3 text-teal-600/80 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          Will display as:{' '}
+                          <span className="font-medium text-slate-700">
+                            Credit: {form.creditOwner.trim()}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="pt-2 space-y-3">
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
@@ -361,8 +475,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                     className="mt-0.5 w-4 h-4 accent-teal-600 shrink-0"
                   />
                   <span className="text-sm text-slate-700">
-                    I own the rights to this video or have permission to share
-                    it.
+                    {form.hasCredit
+                      ? 'I have permission to share this video, or it is shared for pilot evaluation with credit to the original owner.'
+                      : 'I own the rights to this video or have permission to share it.'}
                   </span>
                 </label>
 

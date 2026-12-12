@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   Check,
   CheckCircle2,
+  Columns2,
+  Copyright,
+  ExternalLink,
   Eye,
   Heart,
+  Maximize,
   MessageSquare,
   Pause,
   Play,
+  RectangleHorizontal,
   RotateCcw,
 } from 'lucide-react';
 import type { DetailTab, PracticeSession, ProcedureVideo } from '../types';
@@ -17,6 +22,7 @@ import {
   formatDaysAgo,
   getProcedureGradient,
 } from '../utils/format';
+import { getSafeExternalCreditUrl } from '../utils/videoCredit';
 import { UserAvatar } from './UserAvatar';
 
 interface ProcedureDetailModalProps {
@@ -72,16 +78,68 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewProgress, setPreviewProgress] = useState(0);
   const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null);
+  const [theaterMode, setTheaterMode] = useState(false);
   const [scoreBurst, setScoreBurst] = useState<{
     id: number;
     label: string;
   } | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setIsPlayingPreview(false);
     setPreviewProgress(0);
     setFailedVideoUrl(null);
   }, [video.id]);
+
+  // Keyboard shortcut: press "t" on desktop to toggle Theater Mode while watching
+  useEffect(() => {
+    if (tab !== 'watch') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 't' || e.key === 'T') {
+        setTheaterMode((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab]);
+
+  const handleOpenFullscreen = () => {
+    const videoEl = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    const stageEl = stageRef.current;
+
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+        return;
+      }
+      if (videoEl && typeof videoEl.requestFullscreen === 'function') {
+        void videoEl.requestFullscreen();
+      } else if (
+        videoEl &&
+        typeof videoEl.webkitEnterFullscreen === 'function'
+      ) {
+        videoEl.webkitEnterFullscreen();
+      } else if (stageEl && typeof stageEl.requestFullscreen === 'function') {
+        void stageEl.requestFullscreen();
+      }
+    } catch {
+      // ignore unsupported fullscreen calls
+    }
+  };
 
   const triggerBurst = (label: string) => {
     setScoreBurst({ id: Date.now(), label });
@@ -132,6 +190,7 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
 
   const doneCount = completedSteps.filter(Boolean).length;
   const donePct = Math.round((doneCount / video.steps.length) * 100);
+  const safeCreditUrl = getSafeExternalCreditUrl(video.credit?.sourceUrl);
   const activePreviewStep = Math.min(
     video.steps.length - 1,
     Math.floor((previewProgress / 100) * video.steps.length),
@@ -613,7 +672,11 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
     >
       {/* Top Bar */}
       <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+        <div
+          className={`${
+            theaterMode && tab === 'watch' ? 'max-w-[1480px]' : 'max-w-7xl'
+          } mx-auto px-4 h-14 flex items-center justify-between gap-4 transition-[max-width] duration-200`}
+        >
           <button
             type="button"
             onClick={onClose}
@@ -627,26 +690,61 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
             {tab === 'practice' ? 'Practice' : 'Procedure'}
           </span>
 
-          <button
-            type="button"
-            onClick={() => onToggleSave(video.id)}
-            aria-pressed={isSaved}
-            className={`inline-flex items-center gap-1.5 text-sm font-semibold min-h-[44px] px-2 -mr-2 transition-colors ${
-              isSaved
-                ? 'text-teal-700'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Bookmark
-              className={`w-4 h-4 ${isSaved ? 'fill-teal-600 text-teal-600' : ''}`}
-            />
-            <span>{isSaved ? 'Saved' : 'Save'}</span>
-          </button>
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {tab === 'watch' && (
+              <button
+                type="button"
+                onClick={() => setTheaterMode((prev) => !prev)}
+                aria-pressed={theaterMode}
+                title={
+                  theaterMode
+                    ? 'Switch to side-by-side study view (T)'
+                    : 'Expand to Theater view (T)'
+                }
+                className={`hidden lg:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border min-h-[36px] transition-colors ${
+                  theaterMode
+                    ? 'bg-slate-900 border-slate-900 text-white'
+                    : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400 hover:text-slate-900'
+                }`}
+              >
+                {theaterMode ? (
+                  <>
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span>Side-by-side</span>
+                  </>
+                ) : (
+                  <>
+                    <RectangleHorizontal className="w-3.5 h-3.5" />
+                    <span>Theater</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onToggleSave(video.id)}
+              aria-pressed={isSaved}
+              className={`inline-flex items-center gap-1.5 text-sm font-semibold min-h-[44px] px-2 -mr-2 transition-colors ${
+                isSaved
+                  ? 'text-teal-700'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Bookmark
+                className={`w-4 h-4 ${isSaved ? 'fill-teal-600 text-teal-600' : ''}`}
+              />
+              <span>{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Mode Switch */}
-      <div className="max-w-5xl mx-auto px-4 pt-4">
+      <div
+        className={`${
+          theaterMode && tab === 'watch' ? 'max-w-[1480px]' : 'max-w-7xl'
+        } mx-auto px-4 pt-3.5`}
+      >
         <div className="max-w-md mx-auto grid grid-cols-2 bg-slate-200/80 rounded-xl p-1 gap-1">
           <button
             type="button"
@@ -673,15 +771,30 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 py-5 pb-16">
+      <div
+        className={`${
+          theaterMode && tab === 'watch' ? 'max-w-[1480px]' : 'max-w-7xl'
+        } mx-auto px-3 sm:px-5 py-4 pb-16 transition-[max-width] duration-200`}
+      >
         {tab === 'practice' ? (
           renderPracticeContent()
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left / Video + Summary */}
-            <div className="lg:col-span-7 space-y-4">
+            {/* Video Stage — stays mounted in the same tree position across Side-by-Side and Theater Mode */}
+            <div
+              className={
+                theaterMode
+                  ? 'lg:col-span-12 space-y-2.5'
+                  : 'lg:col-span-8 space-y-2.5'
+              }
+            >
               <div
-                className="relative aspect-video rounded-2xl overflow-hidden bg-slate-900 text-white shadow-xs"
+                ref={stageRef}
+                className={`relative w-full overflow-hidden bg-black text-white shadow-sm ${
+                  theaterMode
+                    ? 'rounded-2xl h-[min(74dvh,780px)] min-h-[280px] sm:min-h-[420px] ring-1 ring-slate-900/15'
+                    : 'aspect-video rounded-2xl'
+                }`}
                 style={
                   video.videoUrl && failedVideoUrl !== video.videoUrl
                     ? undefined
@@ -690,6 +803,7 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
               >
                 {video.videoUrl && failedVideoUrl !== video.videoUrl ? (
                   <video
+                    ref={videoRef}
                     src={video.videoUrl}
                     poster={video.thumbnailUrl}
                     controls
@@ -740,6 +854,54 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                 )}
               </div>
 
+              {/* Compact player view controls (Theater + Fullscreen) */}
+              <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-slate-500">
+                <span className="truncate">
+                  {theaterMode
+                    ? 'Theater view · press T to return to side-by-side'
+                    : 'Complete frame shown without cropping'}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTheaterMode((prev) => !prev)}
+                    aria-pressed={theaterMode}
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-slate-300 text-slate-700 font-medium transition-colors"
+                  >
+                    {theaterMode ? (
+                      <>
+                        <Columns2 className="w-3.5 h-3.5" />
+                        <span>Side-by-side</span>
+                      </>
+                    ) : (
+                      <>
+                        <RectangleHorizontal className="w-3.5 h-3.5" />
+                        <span>Theater view</span>
+                      </>
+                    )}
+                  </button>
+                  {video.videoUrl && failedVideoUrl !== video.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleOpenFullscreen}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-slate-300 text-slate-700 font-medium transition-colors"
+                    >
+                      <Maximize className="w-3.5 h-3.5" />
+                      <span>Fullscreen</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Procedure Summary + Practice Banner + Uploader Card */}
+            <div
+              className={
+                theaterMode
+                  ? 'lg:col-span-7 space-y-4'
+                  : 'lg:col-span-8 lg:row-start-2 space-y-4'
+              }
+            >
               <div className="rounded-2xl bg-gradient-to-br from-teal-950 to-teal-700 text-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-semibold text-sm">
@@ -778,6 +940,40 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                   <span aria-hidden="true" className="text-slate-300">·</span>
                   <span>Uploaded {formatDaysAgo(video.daysAgo)}</span>
                 </div>
+
+                {video.credit?.ownerName && (
+                  <div className="mt-2.5 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-slate-600 border-l-2 border-teal-500/70 pl-2.5 py-0.5">
+                    <Copyright
+                      className="w-3.5 h-3.5 text-teal-700 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Video credit:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {video.credit.ownerName}
+                      </span>
+                    </span>
+                    {safeCreditUrl && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <a
+                          href={safeCreditUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-teal-700 hover:text-teal-800 hover:underline"
+                        >
+                          <span>Original source</span>
+                          <ExternalLink
+                            className="w-3 h-3"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <div className="mt-3 flex items-center flex-wrap gap-4 text-sm text-slate-600">
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
@@ -824,6 +1020,11 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                     sizeClass="w-11 h-11 text-sm"
                   />
                   <div className="min-w-0">
+                    {video.credit?.ownerName && (
+                      <div className="text-[11px] font-medium text-slate-400 leading-tight mb-0.5">
+                        Shared by
+                      </div>
+                    )}
                     <div className="font-semibold text-sm text-slate-900 truncate">
                       {video.instructor}
                     </div>
@@ -839,7 +1040,13 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
             </div>
 
             {/* Right / Step-by-step guide */}
-            <div className="lg:col-span-5 space-y-4">
+            <div
+              className={
+                theaterMode
+                  ? 'lg:col-span-5 space-y-4'
+                  : 'lg:col-span-4 lg:col-start-9 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-[72px] space-y-4'
+              }
+            >
               <div className="bg-white border border-slate-200 rounded-2xl p-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display font-bold text-base text-slate-900">

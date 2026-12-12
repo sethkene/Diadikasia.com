@@ -303,6 +303,60 @@
   animation: authAppEnter 0.4s ease forwards;
 }
 
+/* Dedicated non-distracting backdrops: Clinical Chart (Study) & Pulse Rings (Social) */
+.ambient-study-root {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, #f3f8f9 0%, #f7fafb 48%, #eef4f6 100%);
+}
+.ambient-study-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(62% 48% at 88% 6%, rgba(20, 148, 168, 0.11) 0%, rgba(20, 148, 168, 0.03) 48%, transparent 76%),
+    radial-gradient(50% 42% at 8% 92%, rgba(15, 118, 138, 0.075) 0%, transparent 72%);
+}
+
+.ambient-social-root {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background: linear-gradient(155deg, #091d2c 0%, #0e2e3f 50%, #123e4f 100%);
+}
+.ambient-social-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(54% 48% at 86% 14%, rgba(26, 157, 179, 0.24) 0%, rgba(26, 157, 179, 0.06) 54%, transparent 78%),
+    radial-gradient(48% 44% at 10% 90%, rgba(20, 184, 166, 0.14) 0%, transparent 74%);
+}
+@keyframes ambientPulseBreathe {
+  0%,
+  100% {
+    opacity: 0.86;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+.ambient-pulse-cluster {
+  animation: ambientPulseBreathe 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+.ambient-pulse-cluster-slow {
+  animation: ambientPulseBreathe 18s ease-in-out 2s infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -318,6 +372,12 @@
   }
   .auth-app-enter {
     animation: none !important;
+  }
+  .ambient-pulse-cluster,
+  .ambient-pulse-cluster-slow {
+    animation: none !important;
+    transform: none !important;
+    opacity: 0.92 !important;
   }
   .splash .logo,
   .splash .cross,

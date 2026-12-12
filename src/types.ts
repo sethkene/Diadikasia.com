@@ -49,6 +49,11 @@ export interface ReportedPost {
   status: 'open' | 'removed' | 'dismissed';
 }
 
+export interface VideoCredit {
+  ownerName: string;
+  sourceUrl?: string;
+}
+
 export interface ProcedureVideo {
   id: number;
   authorId?: string;
@@ -57,6 +62,7 @@ export interface ProcedureVideo {
   title: string;
   instructor: string;
   organization: string;
+  credit?: VideoCredit;
   region: Region;
   duration: string;
   steps: string[];
@@ -284,6 +290,7 @@ export interface SubmissionItem {
   title: string;
   instructor: string;
   organization: string;
+  credit?: VideoCredit;
   region: Region;
   duration: string;
   url: string;
@@ -340,6 +347,9 @@ export interface ContributeForm {
   title: string;
   by: string;
   org: string;
+  hasCredit: boolean;
+  creditOwner: string;
+  creditUrl: string;
   ownsRights: boolean;
   patientConsent: boolean;
   errors: string[];
