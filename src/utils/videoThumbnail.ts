@@ -5,6 +5,21 @@ export interface ExtractedVideoFrame {
   durationText: string;
 }
 
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+export function isConstrainedMobileNetwork(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike })
+    .connection;
+  if (!conn) return false;
+  if (conn.saveData === true) return true;
+  const eff = (conn.effectiveType || '').toLowerCase();
+  return eff === 'slow-2g' || eff === '2g' || eff === '3g';
+}
+
 export function formatVideoDuration(durationSeconds: number): string {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     return 'New';
@@ -177,7 +192,7 @@ export async function extractVideoThumbnail(
   video.defaultMuted = true;
   video.playsInline = true;
   video.setAttribute('playsinline', '');
-  video.preload = 'auto';
+  video.preload = typeof source === 'string' ? 'metadata' : 'auto';
 
   let objectUrl: string | null = null;
   if (typeof source === 'string') {

@@ -146,11 +146,12 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                 </div>
 
                 {externalEmbed ? (
-                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-slate-200">
+                  <div className="w-full rounded-xl overflow-hidden bg-black border border-slate-200">
                     <ExternalVideoEmbed
                       embed={externalEmbed}
                       title={item.title}
                       showSourceFooter
+                      eager
                     />
                   </div>
                 ) : item.url && !failedIds.has(item.id) ? (

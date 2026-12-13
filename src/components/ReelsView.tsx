@@ -817,6 +817,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
               !failedMediaIds.has(post.id) &&
               !post.isImage;
             const hasMedia = Boolean(post.url) && !failedMediaIds.has(post.id);
+            const shouldMountVideo =
+              activeIdx < 0 ? idx <= 1 : Math.abs(idx - activeIdx) <= 1;
             const preloadMode: 'auto' | 'metadata' | 'none' = isActive
               ? 'auto'
               : activeIdx >= 0 && Math.abs(idx - activeIdx) <= 1
@@ -869,7 +871,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                           mediaFit === 'cover' ? 'object-cover' : 'object-contain'
                         }`}
                       />
-                    ) : (
+                    ) : shouldMountVideo ? (
                       <video
                         ref={(el) => {
                           if (el) {
@@ -933,6 +935,12 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                           mediaFit === 'cover' ? 'object-cover' : 'object-contain'
                         }`}
                       />
+                    ) : (
+                      <div className="flex items-center justify-center pointer-events-none">
+                        <div className="w-14 h-14 rounded-full bg-white/10 flex items-center justify-center">
+                          <Play className="w-6 h-6 text-white/70 ml-0.5 fill-current" />
+                        </div>
+                      </div>
                     ))}
 
                   {!hasMedia && (

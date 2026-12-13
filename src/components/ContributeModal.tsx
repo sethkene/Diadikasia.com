@@ -258,11 +258,12 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-slate-200">
+                    <div className="w-full rounded-xl overflow-hidden bg-black border border-slate-200">
                       <ExternalVideoEmbed
                         embed={externalCheck.parsed}
                         title={form.title.trim() || 'External video preview'}
                         showSourceFooter
+                        eager
                       />
                     </div>
                   </div>

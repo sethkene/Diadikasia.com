@@ -9,11 +9,13 @@ import {
   ExternalLink,
   Eye,
   Heart,
+  Loader2,
   Maximize,
   MessageSquare,
   Pause,
   Play,
   RectangleHorizontal,
+  RefreshCw,
   RotateCcw,
 } from 'lucide-react';
 import type { DetailTab, PracticeSession, ProcedureVideo } from '../types';
@@ -80,6 +82,8 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewProgress, setPreviewProgress] = useState(0);
   const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null);
+  const [isNativeBuffering, setIsNativeBuffering] = useState(false);
+  const [nativeRetryKey, setNativeRetryKey] = useState(0);
   const [theaterMode, setTheaterMode] = useState(false);
   const [scoreBurst, setScoreBurst] = useState<{
     id: number;
@@ -92,6 +96,8 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
     setIsPlayingPreview(false);
     setPreviewProgress(0);
     setFailedVideoUrl(null);
+    setIsNativeBuffering(false);
+    setNativeRetryKey(0);
   }, [video.id]);
 
   // Keyboard shortcut: press "t" on desktop to toggle Theater Mode while watching
@@ -809,10 +815,10 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                 className={`relative w-full overflow-hidden bg-black text-white shadow-sm ${
                   theaterMode
                     ? 'rounded-2xl h-[min(74dvh,780px)] min-h-[280px] sm:min-h-[420px] ring-1 ring-slate-900/15'
-                    : 'aspect-video rounded-2xl'
+                    : 'aspect-video min-h-[210px] rounded-2xl'
                 }`}
                 style={
-                  externalEmbed || hasNativeVideo
+                  externalEmbed || hasNativeVideo || failedVideoUrl
                     ? undefined
                     : { background: getProcedureGradient(video.hue) }
                 }
@@ -821,17 +827,62 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                   <ExternalVideoEmbed
                     embed={externalEmbed}
                     title={video.title}
+                    fillParent
+                    eager
                   />
                 ) : hasNativeVideo ? (
-                  <video
-                    ref={videoRef}
-                    src={video.videoUrl}
-                    poster={video.thumbnailUrl}
-                    controls
-                    playsInline
-                    onError={() => setFailedVideoUrl(video.videoUrl || null)}
-                    className="w-full h-full object-contain bg-black"
-                  />
+                  <>
+                    <video
+                      key={`${video.videoUrl}::${nativeRetryKey}`}
+                      ref={videoRef}
+                      src={video.videoUrl}
+                      poster={video.thumbnailUrl}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      onLoadStart={() => setIsNativeBuffering(true)}
+                      onWaiting={() => setIsNativeBuffering(true)}
+                      onCanPlay={() => setIsNativeBuffering(false)}
+                      onPlaying={() => setIsNativeBuffering(false)}
+                      onPause={() => setIsNativeBuffering(false)}
+                      onError={() => {
+                        setIsNativeBuffering(false);
+                        setFailedVideoUrl(video.videoUrl || null);
+                      }}
+                      className="absolute inset-0 w-full h-full object-contain bg-black"
+                    />
+                    {isNativeBuffering && (
+                      <div
+                        aria-live="polite"
+                        className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/80 border border-white/15 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur-xs"
+                      >
+                        <Loader2 className="w-3.5 h-3.5 text-teal-400 animate-spin" />
+                        <span>Loading video…</span>
+                      </div>
+                    )}
+                  </>
+                ) : failedVideoUrl && video.videoUrl ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-950 text-slate-200">
+                    <p className="text-sm font-semibold text-white">
+                      Could not play this video on your device
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1.5 max-w-sm">
+                      {video.videoUrl.toLowerCase().includes('.webm')
+                        ? 'WebM videos are not supported by iPhone/Safari. Ask the uploader to re-upload as MP4 (H.264), or open on desktop.'
+                        : 'Check your connection and tap retry.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFailedVideoUrl(null);
+                        setNativeRetryKey((prev) => prev + 1);
+                      }}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2 text-xs font-semibold text-white min-h-[40px] transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry playback</span>
+                    </button>
+                  </div>
                 ) : (
                   <>
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />

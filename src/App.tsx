@@ -2160,9 +2160,25 @@ export default function App() {
   // Quietly generate & persist real video-frame thumbnails for already-published
   // uploaded procedures missing thumbnail_path when an authorized reviewer or author opens the app.
   useEffect(() => {
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (
+            navigator as Navigator & {
+              connection?: { saveData?: boolean; effectiveType?: string };
+            }
+          ).connection
+        : undefined;
+    const isSlowNet = Boolean(
+      conn?.saveData ||
+        ['slow-2g', '2g', '3g'].includes(
+          (conn?.effectiveType || '').toLowerCase(),
+        ),
+    );
     if (
       !isSupabaseConfigured ||
       screen !== 'app' ||
+      openVideoId !== null ||
+      isSlowNet ||
       !user.id ||
       (!canReviewVideos && !canContribute)
     ) {
@@ -2204,7 +2220,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [screen, user.id, canReviewVideos, canContribute, videos]);
+  }, [screen, openVideoId, user.id, canReviewVideos, canContribute, videos]);
 
   const localFilteredVideos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

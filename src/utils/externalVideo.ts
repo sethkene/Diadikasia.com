@@ -149,18 +149,18 @@ export function buildExternalEmbedUrl(
   switch (provider) {
     case 'youtube':
       if (!YOUTUBE_ID_RE.test(cleanId)) return undefined;
-      return `https://www.youtube-nocookie.com/embed/${cleanId}?rel=0&modestbranding=1`;
+      return `https://www.youtube-nocookie.com/embed/${cleanId}?playsinline=1&rel=0&modestbranding=1`;
     case 'vimeo': {
       if (!VIMEO_ID_RE.test(cleanId)) return undefined;
       const hash = options?.vimeoHash?.trim();
       if (hash && VIMEO_HASH_RE.test(hash)) {
-        return `https://player.vimeo.com/video/${cleanId}?h=${hash}&dnt=1`;
+        return `https://player.vimeo.com/video/${cleanId}?h=${hash}&dnt=1&playsinline=1`;
       }
-      return `https://player.vimeo.com/video/${cleanId}?dnt=1`;
+      return `https://player.vimeo.com/video/${cleanId}?dnt=1&playsinline=1`;
     }
     case 'dailymotion':
       if (!DAILYMOTION_ID_RE.test(cleanId)) return undefined;
-      return `https://geo.dailymotion.com/player.html?video=${cleanId}`;
+      return `https://geo.dailymotion.com/player.html?video=${cleanId}&playsinline=1`;
     case 'loom':
       if (!LOOM_ID_RE.test(cleanId)) return undefined;
       return `https://www.loom.com/embed/${cleanId}`;

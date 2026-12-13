@@ -1,6 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { getProcedureGradient } from '../utils/format';
-import { getCachedBrowserFrameThumbnail } from '../utils/videoThumbnail';
+import {
+  getCachedBrowserFrameThumbnail,
+  isConstrainedMobileNetwork,
+} from '../utils/videoThumbnail';
 
 export const BrandMark: React.FC<{ width?: number; className?: string }> = ({
   width = 34,
@@ -130,7 +133,12 @@ export const ProcedureThumbnail: React.FC<{
   }, [activeSrc]);
 
   useEffect(() => {
-    if (thumbnailUrl || !videoUrl || isExternalVideo) {
+    if (
+      thumbnailUrl ||
+      !videoUrl ||
+      isExternalVideo ||
+      isConstrainedMobileNetwork()
+    ) {
       setFallbackThumbUrl(null);
       return;
     }
