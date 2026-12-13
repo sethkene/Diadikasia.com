@@ -52,9 +52,15 @@ export interface ReportedPost {
 export type ExternalVideoProvider =
   | 'youtube'
   | 'vimeo'
+  | 'brightcove'
   | 'dailymotion'
   | 'loom'
-  | 'wistia';
+  | 'wistia'
+  | 'vidyard'
+  | 'cloudflare_stream'
+  | 'panopto'
+  | 'kaltura'
+  | 'streamable';
 
 export type ContributeMode = 'upload' | 'external';
 

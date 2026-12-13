@@ -206,7 +206,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                     htmlFor="contrib-external-url"
                     className="block text-xs font-semibold text-slate-700 mb-1.5"
                   >
-                    External video URL
+                    External video URL or embed code
                   </label>
                   <div className="relative">
                     <Link2
@@ -215,22 +215,29 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                     />
                     <input
                       id="contrib-external-url"
-                      type="url"
+                      type="text"
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
                       disabled={submitting}
-                      maxLength={500}
+                      maxLength={1500}
                       value={form.externalUrl}
                       onChange={(e) =>
                         onChange({ ...form, externalUrl: e.target.value })
                       }
-                      placeholder="https://www.youtube.com/watch?v=... or https://youtube.com/shorts/..."
+                      placeholder="Paste a YouTube/Vimeo link or an <iframe> embed code (e.g. Brightcove / AAP)"
                       className="w-full border border-slate-300 bg-white rounded-xl pl-9 pr-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
                     />
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
                     Supports{' '}
                     {SUPPORTED_EXTERNAL_PROVIDERS.map((p) => p.label).join(', ')}{' '}
-                    (including YouTube Shorts). Linked videos are embedded
-                    directly and never uploaded to storage.
+                    (including YouTube Shorts and official{' '}
+                    <code className="font-mono text-[10px] text-slate-600">
+                      &lt;iframe&gt;
+                    </code>{' '}
+                    embed codes from medical journals). Linked videos are never
+                    uploaded to storage.
                   </p>
                 </div>
 
@@ -241,6 +248,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span>
                           Detected: {externalCheck.parsed.providerLabel}
+                          {externalCheck.parsed.extractedFromIframe
+                            ? ' (extracted from embed code)'
+                            : ''}
                         </span>
                       </span>
                       <span className="font-mono text-[11px] text-emerald-900/80">

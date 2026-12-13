@@ -385,12 +385,20 @@ function formatSubmissionError(
   }
 
   if (
+    isExternal &&
+    (lower.includes('video_submissions_provider_check') ||
+      lower.includes('video_submissions_external_id_check'))
+  ) {
+    return 'This video provider requires running migration 20261213_014_expand_external_video_providers.sql in your Supabase SQL Editor.';
+  }
+
+  if (
     lower.includes('row-level security') ||
     lower.includes('permission denied') ||
     lower.includes('unauthorized')
   ) {
     if (isExternal) {
-      return 'Admin, Supreme Admin, or authorised Sub-Admin permissions are required in Supabase to submit external videos. Verify your role and ensure migration 20261213_013_external_video_embedding.sql has been applied.';
+      return 'Admin, Supreme Admin, or authorised Sub-Admin permissions are required in Supabase to submit external videos. Verify your role and ensure migrations 013 and 014 have been applied.';
     }
     return 'Verified instructor permissions are required in Supabase to submit videos. Refresh your session or contact an admin.';
   }
