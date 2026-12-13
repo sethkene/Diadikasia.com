@@ -4363,12 +4363,14 @@ export default function App() {
 
     if (!isSupabaseConfigured) {
       const inviteMsg: ChatMessage = {
+        id: Date.now(),
         me: true,
         type: 'invite',
         vid: Number(inviteForm.vid),
         when: formattedWhen,
         note: inviteForm.note,
         status: 'pending',
+        createdAt: new Date().toISOString(),
       };
 
       setChats((prev) => ({
@@ -4392,7 +4394,13 @@ export default function App() {
               ...prev,
               [targetFriendName]: [
                 ...updated,
-                { me: false, type: 'text', text: 'Accepted. I’ll be there.' },
+                {
+                  id: Date.now(),
+                  me: false,
+                  type: 'text',
+                  text: 'Accepted. I’ll be there.',
+                  createdAt: new Date().toISOString(),
+                },
               ],
             };
           });
@@ -4497,7 +4505,13 @@ export default function App() {
         ...prev,
         [friendName]: [
           ...(prev[friendName] || []),
-          { me: true, type: 'remind', vid: targetMsg.vid },
+          {
+            id: Date.now(),
+            me: true,
+            type: 'remind',
+            vid: targetMsg.vid,
+            createdAt: new Date().toISOString(),
+          },
         ],
       }));
       showToast(
@@ -4799,7 +4813,13 @@ export default function App() {
         ...prev,
         [friendName]: [
           ...(prev[friendName] || []),
-          { me: true, type: 'post', pid: postId },
+          {
+            id: Date.now(),
+            me: true,
+            type: 'post',
+            pid: postId,
+            createdAt: new Date().toISOString(),
+          },
         ],
       }));
       setSheet(null);

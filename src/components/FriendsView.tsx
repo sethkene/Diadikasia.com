@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
@@ -311,6 +311,56 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         return !alreadyFriend;
       })
     : [];
+
+  const sortedFriends = useMemo(() => {
+    const getLatestMessageMeta = (friendName: string) => {
+      const list = chats[friendName] || [];
+      let latestTs = 0;
+      let latestId = 0;
+      for (const msg of list) {
+        if (msg.createdAt) {
+          const parsed = Date.parse(msg.createdAt);
+          if (!Number.isNaN(parsed) && parsed > latestTs) {
+            latestTs = parsed;
+          }
+        }
+        if (typeof msg.id === 'number' && msg.id > latestId) {
+          latestId = msg.id;
+        }
+      }
+      const unread = unreadCounts[friendName] || 0;
+      const hasMessages = list.length > 0;
+      return {
+        hasActivity: hasMessages || unread > 0,
+        latestTs,
+        latestId,
+        unread,
+      };
+    };
+
+    return friends
+      .map((friend, index) => ({
+        friend,
+        index,
+        meta: getLatestMessageMeta(friend.name),
+      }))
+      .sort((a, b) => {
+        if (a.meta.hasActivity !== b.meta.hasActivity) {
+          return a.meta.hasActivity ? -1 : 1;
+        }
+        if (a.meta.latestTs !== b.meta.latestTs) {
+          return b.meta.latestTs - a.meta.latestTs;
+        }
+        if (a.meta.latestId !== b.meta.latestId) {
+          return b.meta.latestId - a.meta.latestId;
+        }
+        if ((a.meta.unread > 0) !== (b.meta.unread > 0)) {
+          return a.meta.unread > 0 ? -1 : 1;
+        }
+        return a.index - b.index;
+      })
+      .map((entry) => entry.friend);
+  }, [friends, chats, unreadCounts]);
 
   const selectedFriend = activeChat
     ? friends.find((f) => f.name === activeChat)
@@ -1150,7 +1200,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {friends.map((friend) => {
+              {sortedFriends.map((friend) => {
                 const list = chats[friend.name] || [];
                 const lastMsg = list[list.length - 1];
                 const unread = unreadCounts[friend.name] || 0;
@@ -1200,7 +1250,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           {friend.name}
                         </div>
                         {lastTime && (
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                          <span
+                            className={`text-[10px] shrink-0 tabular-nums ${
+                              unread > 0
+                                ? 'font-bold text-teal-700 dark:text-teal-300'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
                             {lastTime}
                           </span>
                         )}
@@ -1220,7 +1276,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                             : friend.role}
                         </div>
                       )}
-                      <div className="text-xs text-slate-600 dark:text-slate-300/85 truncate mt-0.5">
+                      <div
+                        className={`text-xs truncate mt-0.5 ${
+                          unread > 0
+                            ? 'font-semibold text-slate-900 dark:text-slate-100'
+                            : 'text-slate-600 dark:text-slate-300/85'
+                        }`}
+                      >
                         {preview}
                       </div>
                     </div>
