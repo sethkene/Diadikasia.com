@@ -104,6 +104,7 @@ export const ProcedureThumbnail: React.FC<{
   duration: string;
   thumbnailUrl?: string;
   videoUrl?: string;
+  isExternalVideo?: boolean;
   title?: string;
   heightClass?: string;
 }> = ({
@@ -112,6 +113,7 @@ export const ProcedureThumbnail: React.FC<{
   duration,
   thumbnailUrl,
   videoUrl,
+  isExternalVideo = false,
   title,
   heightClass = 'h-36',
 }) => {
@@ -128,7 +130,7 @@ export const ProcedureThumbnail: React.FC<{
   }, [activeSrc]);
 
   useEffect(() => {
-    if (thumbnailUrl || !videoUrl) {
+    if (thumbnailUrl || !videoUrl || isExternalVideo) {
       setFallbackThumbUrl(null);
       return;
     }
@@ -167,7 +169,7 @@ export const ProcedureThumbnail: React.FC<{
       cancelled = true;
       observer.disconnect();
     };
-  }, [thumbnailUrl, videoUrl]);
+  }, [thumbnailUrl, videoUrl, isExternalVideo]);
 
   const showImage = Boolean(activeSrc && !imgFailed);
 

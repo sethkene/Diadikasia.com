@@ -23,6 +23,8 @@ import {
   getProcedureGradient,
 } from '../utils/format';
 import { getSafeExternalCreditUrl } from '../utils/videoCredit';
+import { resolveExternalVideoEmbed } from '../utils/externalVideo';
+import { ExternalVideoEmbed } from './ExternalVideoEmbed';
 import { UserAvatar } from './UserAvatar';
 
 interface ProcedureDetailModalProps {
@@ -189,11 +191,25 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
   }, [isPlayingPreview]);
 
   const doneCount = completedSteps.filter(Boolean).length;
-  const donePct = Math.round((doneCount / video.steps.length) * 100);
-  const safeCreditUrl = getSafeExternalCreditUrl(video.credit?.sourceUrl);
+  const donePct =
+    video.steps.length > 0
+      ? Math.round((doneCount / video.steps.length) * 100)
+      : 0;
+  const externalEmbed = resolveExternalVideoEmbed({
+    externalVideoUrl: video.externalVideoUrl,
+    videoProvider: video.videoProvider,
+    externalVideoId: video.externalVideoId,
+    videoUrl: video.videoUrl,
+  });
+  const hasNativeVideo = Boolean(
+    !externalEmbed && video.videoUrl && failedVideoUrl !== video.videoUrl,
+  );
+  const safeCreditUrl = getSafeExternalCreditUrl(
+    video.credit?.sourceUrl || externalEmbed?.canonicalUrl,
+  );
   const activePreviewStep = Math.min(
-    video.steps.length - 1,
-    Math.floor((previewProgress / 100) * video.steps.length),
+    Math.max(0, video.steps.length - 1),
+    Math.floor((previewProgress / 100) * Math.max(1, video.steps.length)),
   );
 
   const renderSimulationStage = () => {
@@ -796,12 +812,17 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                     : 'aspect-video rounded-2xl'
                 }`}
                 style={
-                  video.videoUrl && failedVideoUrl !== video.videoUrl
+                  externalEmbed || hasNativeVideo
                     ? undefined
                     : { background: getProcedureGradient(video.hue) }
                 }
               >
-                {video.videoUrl && failedVideoUrl !== video.videoUrl ? (
+                {externalEmbed ? (
+                  <ExternalVideoEmbed
+                    embed={externalEmbed}
+                    title={video.title}
+                  />
+                ) : hasNativeVideo ? (
                   <video
                     ref={videoRef}
                     src={video.videoUrl}
@@ -857,11 +878,26 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
               {/* Compact player view controls (Theater + Fullscreen) */}
               <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-slate-500">
                 <span className="truncate">
-                  {theaterMode
+                  {externalEmbed
+                    ? theaterMode
+                      ? `Theater view · ${externalEmbed.providerLabel} · press T for side-by-side`
+                      : `Embedded via ${externalEmbed.providerLabel}`
+                    : theaterMode
                     ? 'Theater view · press T to return to side-by-side'
                     : 'Complete frame shown without cropping'}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {externalEmbed && (
+                    <a
+                      href={externalEmbed.canonicalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-slate-300 text-teal-700 font-medium transition-colors"
+                    >
+                      <span>Open on {externalEmbed.providerLabel.split(' ')[0]}</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => setTheaterMode((prev) => !prev)}
@@ -880,7 +916,7 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                       </>
                     )}
                   </button>
-                  {video.videoUrl && failedVideoUrl !== video.videoUrl && (
+                  {(hasNativeVideo || externalEmbed) && (
                     <button
                       type="button"
                       onClick={handleOpenFullscreen}
@@ -940,6 +976,12 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                   <span aria-hidden="true" className="text-slate-300">·</span>
                   <span>Uploaded {formatDaysAgo(video.daysAgo)}</span>
                 </div>
+
+                {video.description && (
+                  <p className="mt-3 text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                    {video.description}
+                  </p>
+                )}
 
                 {video.credit?.ownerName && (
                   <div className="mt-2.5 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-slate-600 border-l-2 border-teal-500/70 pl-2.5 py-0.5">

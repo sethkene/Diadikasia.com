@@ -1,5 +1,6 @@
 import type {
   ContributeForm,
+  ContributeMode,
   InviteForm,
   NewPostForm,
   PracticeSession,
@@ -119,8 +120,13 @@ export function createPracticeSession(video: ProcedureVideo): PracticeSession {
   };
 }
 
-export function createDefaultContributeForm(): ContributeForm {
+export function createDefaultContributeForm(
+  mode: ContributeMode = 'upload',
+): ContributeForm {
   return {
+    mode,
+    externalUrl: '',
+    description: '',
     steps: [
       'Draft step 1',
       'Draft step 2',
@@ -137,7 +143,7 @@ export function createDefaultContributeForm(): ContributeForm {
     title: '',
     by: '',
     org: '',
-    hasCredit: false,
+    hasCredit: mode === 'external',
     creditOwner: '',
     creditUrl: '',
     ownsRights: false,

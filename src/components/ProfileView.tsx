@@ -7,6 +7,7 @@ import {
   Copyright,
   ExternalLink,
   Flag,
+  Globe,
   LogOut,
   Moon,
   Plus,
@@ -86,6 +87,7 @@ interface ProfileViewProps {
   onRemoveSubAdmin: (account: UserProfile) => void;
   onModerateReport: (reportId: number, action: 'removed' | 'dismissed') => void;
   onOpenContribute: () => void;
+  onOpenContributeExternal?: () => void;
   onOpenReviewQueue: () => void;
   onOpenVideo: (id: number) => void;
   onOpenInstructorProfile?: (instructorName: string) => void;
@@ -184,6 +186,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRemoveSubAdmin,
   onModerateReport,
   onOpenContribute,
+  onOpenContributeExternal,
   onOpenReviewQueue,
   onOpenVideo,
   onOpenInstructorProfile,
@@ -305,7 +308,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const canUploadVideos =
     user.role === 'instructor' || user.role === 'admin';
-  const showSubmissionsTab = canUploadVideos || mySubmissions.length > 0;
+  const canEmbedExternal =
+    user.role === 'admin' ||
+    (user.role === 'sub_admin' && Boolean(user.permissions?.canReviewVideos));
+  const showSubmissionsTab =
+    canUploadVideos || canEmbedExternal || mySubmissions.length > 0;
 
   const handleAvatarFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -671,6 +678,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span>Add video</span>
               </button>
             )}
+            {canEmbedExternal && onOpenContributeExternal && (
+              <button
+                type="button"
+                onClick={onOpenContributeExternal}
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold min-h-[42px] transition-colors ${
+                  canUploadVideos
+                    ? 'border border-teal-600/35 dark:border-teal-300/30 bg-teal-50/85 dark:bg-teal-500/15 hover:bg-teal-100/80 dark:hover:bg-teal-500/25 text-teal-800 dark:text-teal-200'
+                    : 'bg-teal-600 hover:bg-teal-700 text-white'
+                }`}
+              >
+                <Globe className="w-4 h-4" />
+                <span>Add external video</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onSignOut}
@@ -778,25 +799,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* SECTION 2: SUBMITTED VIDEOS (All in one place + clear rejected history) */}
       {section === 'submissions' && (
         <section className="space-y-4">
-          {canUploadVideos && (
+          {(canUploadVideos || canEmbedExternal) && (
             <div className="social-surface border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
                   Submit a clinical procedure video
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                  Upload a clinical procedure for review. You can also credit
-                  the original owner when sharing pilot videos.
+                  {canUploadVideos && canEmbedExternal
+                    ? 'Upload a clinical procedure video or embed an approved external link (YouTube, Vimeo, and more) for review.'
+                    : canEmbedExternal
+                    ? 'Add an embeddable external video link (YouTube, Vimeo, and more) to the clinical review workflow.'
+                    : 'Upload a clinical procedure for review. You can also credit the original owner when sharing pilot videos.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onOpenContribute}
-                className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[42px] shrink-0 transition-colors"
-              >
-                <Video className="w-4 h-4" />
-                <span>Add a clinical video</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {canUploadVideos && (
+                  <button
+                    type="button"
+                    onClick={onOpenContribute}
+                    className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[42px] shrink-0 transition-colors"
+                  >
+                    <Video className="w-4 h-4" />
+                    <span>Add a clinical video</span>
+                  </button>
+                )}
+                {canEmbedExternal && onOpenContributeExternal && (
+                  <button
+                    type="button"
+                    onClick={onOpenContributeExternal}
+                    className={`inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold min-h-[42px] shrink-0 transition-colors ${
+                      canUploadVideos
+                        ? 'border border-teal-600/35 dark:border-teal-300/30 bg-teal-50/85 dark:bg-teal-500/15 hover:bg-teal-100/80 dark:hover:bg-teal-500/25 text-teal-800 dark:text-teal-200'
+                        : 'bg-teal-600 hover:bg-teal-700 text-white'
+                    }`}
+                  >
+                    <Globe className="w-4 h-4" />
+                    <span>Add external video</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1290,16 +1332,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Approve, request changes, or reject clinical procedure videos
                   submitted by verified instructors.
                 </p>
-                <button
-                  type="button"
-                  onClick={onOpenReviewQueue}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[44px] transition-colors"
-                >
-                  <ClipboardCheck className="w-4 h-4" />
-                  <span className="tabular-nums">
-                    Open review queue ({pendingVideosCount} waiting)
-                  </span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={onOpenReviewQueue}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[44px] transition-colors"
+                  >
+                    <ClipboardCheck className="w-4 h-4" />
+                    <span className="tabular-nums">
+                      Open review queue ({pendingVideosCount} waiting)
+                    </span>
+                  </button>
+                  {canEmbedExternal && onOpenContributeExternal && (
+                    <button
+                      type="button"
+                      onClick={onOpenContributeExternal}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-teal-600/35 dark:border-teal-300/30 bg-teal-50/85 dark:bg-teal-500/15 hover:bg-teal-100/80 dark:hover:bg-teal-500/25 text-teal-800 dark:text-teal-200 text-xs font-semibold min-h-[42px] transition-colors"
+                    >
+                      <Globe className="w-4 h-4" />
+                      <span>Add external video</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1772,16 +1826,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     Review procedure submissions from verified instructors
                     before they publish to members.
                   </p>
-                  <button
-                    type="button"
-                    onClick={onOpenReviewQueue}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[44px] transition-colors"
-                  >
-                    <ClipboardCheck className="w-4 h-4" />
-                    <span className="tabular-nums">
-                      Open review queue ({pendingVideosCount} waiting)
-                    </span>
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={onOpenReviewQueue}
+                      className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold min-h-[44px] transition-colors"
+                    >
+                      <ClipboardCheck className="w-4 h-4" />
+                      <span className="tabular-nums">
+                        Open review queue ({pendingVideosCount} waiting)
+                      </span>
+                    </button>
+                    {canEmbedExternal && onOpenContributeExternal && (
+                      <button
+                        type="button"
+                        onClick={onOpenContributeExternal}
+                        className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-teal-600/35 dark:border-teal-300/30 bg-teal-50/85 dark:bg-teal-500/15 hover:bg-teal-100/80 dark:hover:bg-teal-500/25 text-teal-800 dark:text-teal-200 text-xs font-semibold min-h-[42px] transition-colors"
+                      >
+                        <Globe className="w-4 h-4" />
+                        <span>Add external video</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="social-surface border rounded-2xl p-5 space-y-3">

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
   Film,
+  Globe,
   Home as HomeIcon,
   Moon,
   Plus,
@@ -48,6 +49,7 @@ import type {
   ChatReplyRef,
   CommentItem,
   ContributeForm,
+  ContributeMode,
   DetailTab,
   Discipline,
   FeedbackCategory,
@@ -93,6 +95,7 @@ import {
   sanitizeClinicalTitle,
 } from './utils/clinicalTitle';
 import { normalizeCreditSourceUrl } from './utils/videoCredit';
+import { parseExternalVideoUrl } from './utils/externalVideo';
 import {
   applyAppTheme,
   getStoredTheme,
@@ -2148,12 +2151,14 @@ export default function App() {
   const canReviewVideos =
     isAdmin ||
     (user.role === 'sub_admin' && Boolean(user.permissions?.canReviewVideos));
+  const canEmbedExternal = canReviewVideos;
+  const canOpenContributeModal = canContribute || canEmbedExternal;
   const canModeratePosts =
     isAdmin ||
     (user.role === 'sub_admin' && Boolean(user.permissions?.canModeratePosts));
 
   // Quietly generate & persist real video-frame thumbnails for already-published
-  // procedures missing thumbnail_path when an authorized reviewer or author opens the app.
+  // uploaded procedures missing thumbnail_path when an authorized reviewer or author opens the app.
   useEffect(() => {
     if (
       !isSupabaseConfigured ||
@@ -2167,6 +2172,10 @@ export default function App() {
     const needsBackfill = videos.some(
       (v) =>
         !v.thumbnailUrl &&
+        !v.isExternalVideo &&
+        !v.videoProvider &&
+        !v.externalVideoUrl &&
+        Boolean(v.storagePath) &&
         Boolean(v.videoUrl) &&
         (canReviewVideos || v.authorId === user.id),
     );
@@ -2732,12 +2741,27 @@ export default function App() {
     }
   };
 
-  const handleOpenContribute = () => {
-    if (!canContribute) {
+  const handleOpenContribute = (preferredMode?: ContributeMode) => {
+    const requestedExternal = preferredMode === 'external';
+    if (requestedExternal && !canEmbedExternal) {
+      showToast(
+        'Only Admin, Supreme Admin, or authorised Sub-Admin accounts can add external videos.',
+      );
+      return;
+    }
+    if (!requestedExternal && !canContribute) {
+      if (canEmbedExternal) {
+        handleOpenContribute('external');
+        return;
+      }
       setActiveTab('me');
       setApplyModalOpen(true);
       return;
     }
+
+    const mode: ContributeMode =
+      requestedExternal || !canContribute ? 'external' : 'upload';
+
     if (contributeGenTimerRef.current) {
       window.clearTimeout(contributeGenTimerRef.current);
       contributeGenTimerRef.current = null;
@@ -2745,14 +2769,33 @@ export default function App() {
     revokeContributeObjectUrl(contributeForm.url);
     contributeFileRef.current = null;
     contributeUploadedRef.current = null;
-    const defaults = createDefaultContributeForm();
+    const defaults = createDefaultContributeForm(mode);
     defaults.by = user.qualifications
       ? `${user.name}, ${user.qualifications.split('·')[0].trim()}`
       : user.name;
+    if (mode === 'external') {
+      defaults.org = 'Diadikasia Clinical Editorial';
+    }
     setContributeForm(defaults);
     setContributeSubmitted(false);
     setContributeSubmitting(false);
     setContributeOpen(true);
+  };
+
+  const handleChangeContributeMode = (nextMode: ContributeMode) => {
+    if (contributeSubmitting) return;
+    if (nextMode === 'external' && !canEmbedExternal) return;
+    if (nextMode === 'upload' && !canContribute) return;
+    setContributeForm((prev) => ({
+      ...prev,
+      mode: nextMode,
+      hasCredit: nextMode === 'external' ? true : prev.hasCredit,
+      org:
+        nextMode === 'external' && !prev.org.trim()
+          ? 'Diadikasia Clinical Editorial'
+          : prev.org,
+      errors: [],
+    }));
   };
 
   const handleCloseContribute = () => {
@@ -2817,32 +2860,77 @@ export default function App() {
 
   const handleSubmitContribute = async () => {
     if (contributeSubmitting) return;
-    if (!canContribute) {
+    const f = contributeForm;
+    const isExternalMode = f.mode === 'external';
+
+    if (isExternalMode && !canEmbedExternal) {
+      showToast(
+        'Admin, Supreme Admin, or authorised Sub-Admin access is required to add external videos.',
+      );
+      return;
+    }
+    if (!isExternalMode && !canContribute) {
       showToast('Verified instructor or admin access is required to submit videos.');
       return;
     }
 
-    const f = contributeForm;
-    const pickedFile = contributeFileRef.current;
+    const pickedFile = isExternalMode ? null : contributeFileRef.current;
     const uploadedMatch =
-      pickedFile && contributeUploadedRef.current?.file === pickedFile
+      !isExternalMode &&
+      pickedFile &&
+      contributeUploadedRef.current?.file === pickedFile
         ? contributeUploadedRef.current.storagePath
         : undefined;
     const errors: string[] = [];
-    if (!f.name || (!pickedFile && !uploadedMatch)) {
-      errors.push('Add a video file.');
-    } else if (pickedFile && !uploadedMatch) {
-      const fileCheck = validateSubmissionVideoFile(pickedFile);
-      if (!fileCheck.valid) {
-        errors.push(fileCheck.error || 'Select a valid MP4, MOV, or WebM video.');
+
+    let parsedExternal: ReturnType<typeof parseExternalVideoUrl>['parsed'];
+
+    if (isExternalMode) {
+      const urlCheck = parseExternalVideoUrl(f.externalUrl);
+      if (!urlCheck.valid || !urlCheck.parsed) {
+        errors.push(
+          urlCheck.error ||
+            'Paste a valid HTTPS video link from YouTube, Vimeo, Dailymotion, Loom, or Wistia.',
+        );
+      } else {
+        parsedExternal = urlCheck.parsed;
+      }
+    } else {
+      if (!f.name || (!pickedFile && !uploadedMatch)) {
+        errors.push('Add a video file.');
+      } else if (pickedFile && !uploadedMatch) {
+        const fileCheck = validateSubmissionVideoFile(pickedFile);
+        if (!fileCheck.valid) {
+          errors.push(
+            fileCheck.error || 'Select a valid MP4, MOV, or WebM video.',
+          );
+        }
       }
     }
+
     if (!f.category) errors.push('Choose a category.');
-    if (!f.title.trim()) errors.push('Add a procedure title.');
+    if (!f.title.trim()) {
+      errors.push(isExternalMode ? 'Add a video title.' : 'Add a procedure title.');
+    }
     if (!f.by.trim()) errors.push('Add your name and credentials.');
     if (!f.org.trim()) errors.push('Add your school, hospital or organization.');
+
     let normalizedCreditUrl: string | undefined;
-    if (f.hasCredit) {
+    if (isExternalMode) {
+      if (!f.creditOwner.trim()) {
+        errors.push('Enter the original creator or channel name.');
+      }
+      if (f.creditUrl.trim()) {
+        const creditUrlCheck = normalizeCreditSourceUrl(f.creditUrl);
+        if (creditUrlCheck.error) {
+          errors.push(creditUrlCheck.error);
+        } else {
+          normalizedCreditUrl = creditUrlCheck.url;
+        }
+      } else {
+        normalizedCreditUrl = parsedExternal?.canonicalUrl;
+      }
+    } else if (f.hasCredit) {
       if (!f.creditOwner.trim()) {
         errors.push('Add the original video owner or turn off the credit toggle.');
       }
@@ -2855,16 +2943,19 @@ export default function App() {
         }
       }
     }
+
     if (!f.ownsRights) {
       errors.push(
-        f.hasCredit
+        isExternalMode
+          ? 'Confirm this external video is publicly embeddable and properly credits its creator.'
+          : f.hasCredit
           ? 'Confirm you have permission to share this video with credit.'
           : 'Confirm you own the rights to this video.',
       );
     }
     if (!f.patientConsent) {
       errors.push(
-        'Confirm no patient is identifiable, or that you hold written consent.',
+        'Confirm no patient is identifiable, or that appropriate consent applies.',
       );
     }
 
@@ -2878,7 +2969,9 @@ export default function App() {
         setContributeForm((prev) => ({
           ...prev,
           errors: [
-            'Please sign in with your verified instructor account before submitting a video.',
+            isExternalMode
+              ? 'Please sign in with an authorized administrator account before submitting an external video.'
+              : 'Please sign in with your verified instructor account before submitting a video.',
           ],
         }));
         return;
@@ -2907,7 +3000,7 @@ export default function App() {
           }));
           return;
         }
-        if (submission.url !== f.url) {
+        if (!isExternalMode && submission.url !== f.url) {
           revokeContributeObjectUrl(f.url);
         }
         contributeFileRef.current = null;
@@ -2930,13 +3023,15 @@ export default function App() {
     }
 
     const id = nextIdRef.current++;
-    const creditOwner = f.hasCredit ? f.creditOwner.trim() : '';
+    const creditOwner =
+      isExternalMode || f.hasCredit ? f.creditOwner.trim() : '';
     const newSubmission: SubmissionItem = {
       id,
       submittedByEmail: user.email,
       discipline: f.discipline,
       category: f.category,
       title: f.title.trim(),
+      description: f.description.trim() || undefined,
       instructor: f.by.trim(),
       organization: f.org.trim(),
       credit: creditOwner
@@ -2946,8 +3041,17 @@ export default function App() {
           }
         : undefined,
       region: f.region,
-      duration: 'New',
-      url: f.url,
+      duration: isExternalMode
+        ? parsedExternal?.providerLabel || 'External'
+        : 'New',
+      url: isExternalMode ? parsedExternal?.canonicalUrl || '' : f.url,
+      externalVideoUrl: isExternalMode
+        ? parsedExternal?.canonicalUrl
+        : undefined,
+      videoProvider: isExternalMode ? parsedExternal?.provider : undefined,
+      externalVideoId: isExternalMode ? parsedExternal?.videoId : undefined,
+      isExternalVideo: isExternalMode,
+      thumbnailUrl: isExternalMode ? parsedExternal?.thumbnailUrl : undefined,
       steps: f.steps.map((s) => s.trim()).filter(Boolean),
       checks: [false, false, false, false, false],
       note: '',
@@ -3127,6 +3231,7 @@ export default function App() {
           discipline: item.discipline,
           category: item.category,
           title: item.title,
+          description: item.description,
           instructor: item.instructor,
           organization: item.organization,
           credit: item.credit,
@@ -3137,7 +3242,12 @@ export default function App() {
           views: 0,
           likes: 0,
           daysAgo: 0,
+          thumbnailUrl: item.thumbnailUrl,
           videoUrl: item.url || undefined,
+          externalVideoUrl: item.externalVideoUrl,
+          videoProvider: item.videoProvider,
+          externalVideoId: item.externalVideoId,
+          isExternalVideo: item.isExternalVideo,
         },
       ]);
       showToast('Approved. It now appears in Home.');
@@ -5055,14 +5165,32 @@ export default function App() {
             Nothing is published for this region and category. Verified
             instructors can add the first one.
           </p>
-          {canContribute ? (
-            <button
-              type="button"
-              onClick={handleOpenContribute}
-              className="mt-4 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm min-h-[44px] transition-colors"
-            >
-              Contribute a video
-            </button>
+          {canOpenContributeModal ? (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {canContribute && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenContribute('upload')}
+                  className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm min-h-[44px] transition-colors"
+                >
+                  Contribute a video
+                </button>
+              )}
+              {canEmbedExternal && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenContribute('external')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-sm min-h-[44px] transition-colors ${
+                    canContribute
+                      ? 'border border-teal-600/35 bg-teal-50 hover:bg-teal-100 text-teal-800'
+                      : 'bg-teal-600 hover:bg-teal-700 text-white'
+                  }`}
+                >
+                  <Globe className="w-4 h-4" />
+                  <span>Add external video</span>
+                </button>
+              )}
+            </div>
           ) : (
             <button
               type="button"
@@ -5183,11 +5311,21 @@ export default function App() {
             {canContribute && (
               <button
                 type="button"
-                onClick={handleOpenContribute}
+                onClick={() => handleOpenContribute('upload')}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-500/20 border border-teal-400/40 text-teal-200 hover:bg-teal-500/30 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[36px] transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Contribute</span>
+              </button>
+            )}
+            {!canContribute && canEmbedExternal && (
+              <button
+                type="button"
+                onClick={() => handleOpenContribute('external')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/20 border border-teal-400/40 text-teal-200 hover:bg-teal-500/30 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[36px] transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span>Add external video</span>
               </button>
             )}
             <button
@@ -5435,7 +5573,12 @@ export default function App() {
             onUpdateSubAdminPermissions={handleUpdateSubAdminPermissions}
             onRemoveSubAdmin={handleRemoveSubAdmin}
             onModerateReport={handleModerateReport}
-            onOpenContribute={handleOpenContribute}
+            onOpenContribute={() => handleOpenContribute('upload')}
+            onOpenContributeExternal={
+              canEmbedExternal
+                ? () => handleOpenContribute('external')
+                : undefined
+            }
             onOpenReviewQueue={() => setReviewQueueOpen(true)}
             onOpenVideo={(id) => openProcedure(id, 'watch')}
             onOpenInstructorProfile={(instructorName) =>
@@ -5546,12 +5689,15 @@ export default function App() {
         />
       )}
 
-      {contributeOpen && canContribute && (
+      {contributeOpen && canOpenContributeModal && (
         <ContributeModal
           form={contributeForm}
+          canUploadVideo={canContribute}
+          canEmbedExternal={canEmbedExternal}
           submittedOk={contributeSubmitted}
           submitting={contributeSubmitting}
           onChange={handleContributeFormChange}
+          onChangeMode={handleChangeContributeMode}
           onPickFile={handlePickContributeFile}
           onSubmit={handleSubmitContribute}
           onClose={handleCloseContribute}

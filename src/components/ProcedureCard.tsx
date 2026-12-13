@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Copyright } from 'lucide-react';
 import type { ProcedureVideo } from '../types';
 import { formatCount, formatDaysAgo } from '../utils/format';
+import { resolveExternalVideoEmbed } from '../utils/externalVideo';
 import { ProcedureThumbnail } from './BrandLogo';
 
 interface ProcedureCardProps {
@@ -21,6 +22,14 @@ export const ProcedureCard: React.FC<ProcedureCardProps> = ({
 }) => {
   const totalViews = video.views + extraViews;
   const instructorShort = video.instructor.split(',')[0];
+  const externalEmbed = resolveExternalVideoEmbed({
+    externalVideoUrl: video.externalVideoUrl,
+    videoProvider: video.videoProvider,
+    externalVideoId: video.externalVideoId,
+    videoUrl: video.videoUrl,
+  });
+  const isExternal = Boolean(video.isExternalVideo || externalEmbed);
+  const resolvedThumbnailUrl = video.thumbnailUrl || externalEmbed?.thumbnailUrl;
 
   return (
     <div className="group w-full text-left bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-slate-300 transition-colors">
@@ -33,8 +42,9 @@ export const ProcedureCard: React.FC<ProcedureCardProps> = ({
           hue={video.hue}
           category={video.category}
           duration={video.duration}
-          thumbnailUrl={video.thumbnailUrl}
-          videoUrl={video.videoUrl}
+          thumbnailUrl={resolvedThumbnailUrl}
+          videoUrl={isExternal ? undefined : video.videoUrl}
+          isExternalVideo={isExternal}
           title={video.title}
         />
       </button>

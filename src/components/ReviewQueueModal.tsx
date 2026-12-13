@@ -4,6 +4,8 @@ import { REVIEW_CHECKLIST } from '../data/seed';
 import type { SubmissionItem, SubmissionStatus } from '../types';
 import { getProcedureGradient } from '../utils/format';
 import { getSafeExternalCreditUrl } from '../utils/videoCredit';
+import { resolveExternalVideoEmbed } from '../utils/externalVideo';
+import { ExternalVideoEmbed } from './ExternalVideoEmbed';
 
 interface ReviewQueueModalProps {
   queue: SubmissionItem[];
@@ -74,7 +76,15 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
         {pending.length > 0 ? (
           pending.map((item) => {
             const isBusy = Boolean(busyIds?.has(item.id));
-            const safeCreditUrl = getSafeExternalCreditUrl(item.credit?.sourceUrl);
+            const externalEmbed = resolveExternalVideoEmbed({
+              externalVideoUrl: item.externalVideoUrl,
+              videoProvider: item.videoProvider,
+              externalVideoId: item.externalVideoId,
+              videoUrl: item.url,
+            });
+            const safeCreditUrl = getSafeExternalCreditUrl(
+              item.credit?.sourceUrl || externalEmbed?.canonicalUrl,
+            );
             return (
               <div
                 key={item.id}
@@ -91,7 +101,15 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                   <div className="text-xs text-teal-700 font-medium mt-1.5">
                     {item.discipline === 'nursing' ? 'Nursing' : 'Surgical'} ·{' '}
                     {item.category} · {item.region}
+                    {externalEmbed && (
+                      <> · External embed ({externalEmbed.providerLabel})</>
+                    )}
                   </div>
+                  {item.description && (
+                    <p className="mt-2 text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                      {item.description}
+                    </p>
+                  )}
                   {item.credit?.ownerName && (
                     <div className="mt-2 flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-slate-600 border-l-2 border-teal-500/70 pl-2.5 py-0.5">
                       <Copyright
@@ -127,7 +145,15 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
                   )}
                 </div>
 
-                {item.url && !failedIds.has(item.id) ? (
+                {externalEmbed ? (
+                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-slate-200">
+                    <ExternalVideoEmbed
+                      embed={externalEmbed}
+                      title={item.title}
+                      showSourceFooter
+                    />
+                  </div>
+                ) : item.url && !failedIds.has(item.id) ? (
                   <video
                     src={item.url}
                     controls

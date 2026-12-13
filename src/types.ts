@@ -49,6 +49,15 @@ export interface ReportedPost {
   status: 'open' | 'removed' | 'dismissed';
 }
 
+export type ExternalVideoProvider =
+  | 'youtube'
+  | 'vimeo'
+  | 'dailymotion'
+  | 'loom'
+  | 'wistia';
+
+export type ContributeMode = 'upload' | 'external';
+
 export interface VideoCredit {
   ownerName: string;
   sourceUrl?: string;
@@ -60,6 +69,7 @@ export interface ProcedureVideo {
   discipline: Discipline;
   category: string;
   title: string;
+  description?: string;
   instructor: string;
   organization: string;
   credit?: VideoCredit;
@@ -74,6 +84,10 @@ export interface ProcedureVideo {
   thumbnailPath?: string;
   thumbnailUrl?: string;
   videoUrl?: string;
+  externalVideoUrl?: string;
+  videoProvider?: ExternalVideoProvider;
+  externalVideoId?: string;
+  isExternalVideo?: boolean;
 }
 
 export interface CommentItem {
@@ -288,12 +302,17 @@ export interface SubmissionItem {
   discipline: Discipline;
   category: string;
   title: string;
+  description?: string;
   instructor: string;
   organization: string;
   credit?: VideoCredit;
   region: Region;
   duration: string;
   url: string;
+  externalVideoUrl?: string;
+  videoProvider?: ExternalVideoProvider;
+  externalVideoId?: string;
+  isExternalVideo?: boolean;
   thumbnailPath?: string;
   thumbnailUrl?: string;
   steps: string[];
@@ -337,6 +356,9 @@ export interface PracticeSession {
 }
 
 export interface ContributeForm {
+  mode: ContributeMode;
+  externalUrl: string;
+  description: string;
   steps: string[];
   url: string;
   name: string;

@@ -13,6 +13,7 @@ import type {
 
 import { extractVideoThumbnail } from '../utils/videoThumbnail';
 import { decodeOrganizationAndCredit } from '../utils/videoCredit';
+import { resolveExternalVideoEmbed } from '../utils/externalVideo';
 
 export const PROCEDURE_VIDEO_BUCKET = 'procedures-public';
 export const SUBMISSION_THUMBNAIL_BUCKET = 'procedure-submission-thumbnails';
@@ -31,6 +32,7 @@ interface ProcedureRow {
   discipline: Discipline;
   category: string;
   title: string;
+  description?: string | null;
   instructor_display: string;
   organization: string;
   region: Region;
@@ -39,6 +41,8 @@ interface ProcedureRow {
   hue: number;
   storage_path: string | null;
   external_video_url: string | null;
+  video_provider?: string | null;
+  external_video_id?: string | null;
   thumbnail_path?: string | null;
   views_count: number;
   likes_count: number;
@@ -51,9 +55,15 @@ const PROCEDURE_SELECT_COLUMNS_BASE =
 const PROCEDURE_SELECT_COLUMNS_WITH_THUMB =
   'id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, thumbnail_path, views_count, likes_count, created_at' as const;
 
-let procedureThumbnailColumnSupported: boolean | null = null;
+const PROCEDURE_SELECT_COLUMNS_FULL =
+  'id, author_id, discipline, category, title, description, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, video_provider, external_video_id, thumbnail_path, views_count, likes_count, created_at' as const;
 
-export function isMissingThumbnailColumnError(rawError: unknown): boolean {
+let procedureSchemaTier: 'full' | 'thumb' | 'base' = 'full';
+
+export function isMissingColumnError(
+  rawError: unknown,
+  columnNames: string[],
+): boolean {
   const code =
     typeof rawError === 'object' &&
     rawError !== null &&
@@ -68,14 +78,33 @@ export function isMissingThumbnailColumnError(rawError: unknown): boolean {
     typeof (rawError as { message?: unknown }).message === 'string'
       ? (rawError as { message: string }).message.toLowerCase()
       : '';
+  if (code === '42703' || code === 'PGRST204') {
+    return columnNames.some((col) => msg.includes(col.toLowerCase())) || msg === '';
+  }
   return (
-    code === '42703' ||
-    code === 'PGRST204' ||
-    (msg.includes('thumbnail_path') &&
-      (msg.includes('does not exist') ||
-        msg.includes('could not find') ||
-        msg.includes('schema cache')))
+    columnNames.some((col) => msg.includes(col.toLowerCase())) &&
+    (msg.includes('does not exist') ||
+      msg.includes('could not find') ||
+      msg.includes('schema cache'))
   );
+}
+
+export function isMissingThumbnailColumnError(rawError: unknown): boolean {
+  return isMissingColumnError(rawError, ['thumbnail_path']);
+}
+
+export function isMissingExternalMetadataColumnError(rawError: unknown): boolean {
+  return isMissingColumnError(rawError, [
+    'description',
+    'video_provider',
+    'external_video_id',
+  ]);
+}
+
+function getProcedureSelectColumns(tier: 'full' | 'thumb' | 'base'): string {
+  if (tier === 'full') return PROCEDURE_SELECT_COLUMNS_FULL;
+  if (tier === 'thumb') return PROCEDURE_SELECT_COLUMNS_WITH_THUMB;
+  return PROCEDURE_SELECT_COLUMNS_BASE;
 }
 
 export function resolvePublicProcedureVideoUrl(
@@ -132,21 +161,32 @@ function formatRelativeCommentTime(iso: string | null | undefined): string {
 }
 
 function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
+  const externalEmbed = resolveExternalVideoEmbed({
+    externalVideoUrl: row.external_video_url,
+    videoProvider: row.video_provider,
+    externalVideoId: row.external_video_id,
+  });
   const videoUrl = resolvePublicProcedureVideoUrl(
     row.storage_path,
-    row.external_video_url,
+    externalEmbed?.canonicalUrl || row.external_video_url,
   );
   const thumbnailPath =
     typeof row.thumbnail_path === 'string' && row.thumbnail_path.trim()
       ? row.thumbnail_path.trim()
       : undefined;
-  const thumbnailUrl = resolvePublicProcedureThumbnailUrl(thumbnailPath);
+  const thumbnailUrl =
+    resolvePublicProcedureThumbnailUrl(thumbnailPath) ||
+    externalEmbed?.thumbnailUrl;
 
   const createdMs = new Date(row.created_at).getTime();
   const daysAgo = Number.isNaN(createdMs)
     ? 0
     : Math.max(0, Math.floor((Date.now() - createdMs) / 86400000));
   const { organization, credit } = decodeOrganizationAndCredit(row.organization);
+  const description =
+    typeof row.description === 'string' && row.description.trim()
+      ? row.description.trim()
+      : undefined;
 
   return {
     id: row.id,
@@ -154,6 +194,7 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
     discipline: row.discipline,
     category: row.category,
     title: row.title,
+    description,
     instructor: row.instructor_display,
     organization,
     credit,
@@ -168,12 +209,52 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
     thumbnailPath,
     thumbnailUrl,
     videoUrl,
+    externalVideoUrl:
+      externalEmbed?.canonicalUrl || row.external_video_url?.trim() || undefined,
+    videoProvider: externalEmbed?.provider,
+    externalVideoId: externalEmbed?.videoId,
+    isExternalVideo: Boolean(externalEmbed),
   };
 }
 
 function sanitizeSearchTerm(raw: string): string {
   // Strip PostgREST `.or()` structural characters and wildcard operators
   return raw.replace(/[,()*%_\\]/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+async function runWithProcedureSchemaFallback<T>(
+  runner: (columns: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
+): Promise<{ data: T | null; error: { code?: string; message: string } | null }> {
+  const tiers: Array<'full' | 'thumb' | 'base'> =
+    procedureSchemaTier === 'full'
+      ? ['full', 'thumb', 'base']
+      : procedureSchemaTier === 'thumb'
+      ? ['thumb', 'base']
+      : ['base'];
+
+  let lastRes: { data: T | null; error: { code?: string; message: string } | null } = {
+    data: null,
+    error: null,
+  };
+
+  for (const tier of tiers) {
+    lastRes = await runner(getProcedureSelectColumns(tier));
+    if (!lastRes.error) {
+      procedureSchemaTier = tier;
+      return lastRes;
+    }
+    const canStepDown =
+      (tier === 'full' &&
+        (isMissingExternalMetadataColumnError(lastRes.error) ||
+          isMissingThumbnailColumnError(lastRes.error))) ||
+      (tier === 'thumb' && isMissingThumbnailColumnError(lastRes.error));
+
+    if (!canStepDown) {
+      return lastRes;
+    }
+  }
+
+  return lastRes;
 }
 
 export async function fetchPublishedProcedures(): Promise<{
@@ -184,40 +265,14 @@ export async function fetchPublishedProcedures(): Promise<{
     return { procedures: [], error: supabaseConfigError };
   }
 
-  const res =
-    procedureThumbnailColumnSupported === false
-      ? await supabase
-          .from('procedures')
-          .select(PROCEDURE_SELECT_COLUMNS_BASE)
-          .order('id', { ascending: true })
-      : await supabase
-          .from('procedures')
-          .select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
-          .order('id', { ascending: true });
-
-  if (res.error && isMissingThumbnailColumnError(res.error)) {
-    procedureThumbnailColumnSupported = false;
-    const retry = await supabase
-      .from('procedures')
-      .select(PROCEDURE_SELECT_COLUMNS_BASE)
-      .order('id', { ascending: true });
-    if (retry.error) {
-      return { procedures: [], error: retry.error.message };
-    }
-    return {
-      procedures: ((retry.data || []) as unknown as ProcedureRow[]).map(
-        mapProcedureRow,
-      ),
-    };
-  }
+  const res = await runWithProcedureSchemaFallback((columns) =>
+    supabase!.from('procedures').select(columns).order('id', { ascending: true }),
+  );
 
   if (res.error) {
     return { procedures: [], error: res.error.message };
   }
 
-  if (procedureThumbnailColumnSupported !== false) {
-    procedureThumbnailColumnSupported = true;
-  }
   return {
     procedures: ((res.data || []) as unknown as ProcedureRow[]).map(
       mapProcedureRow,
@@ -235,10 +290,8 @@ export async function queryPublishedProcedures(
     return { procedures: [], error: supabaseConfigError };
   }
 
-  const runQuery = async (withThumb: boolean) => {
-    let query = withThumb
-      ? supabase!.from('procedures').select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
-      : supabase!.from('procedures').select(PROCEDURE_SELECT_COLUMNS_BASE);
+  const { data, error } = await runWithProcedureSchemaFallback((columns) => {
+    let query = supabase!.from('procedures').select(columns);
 
     if (params.discipline) {
       query = query.eq('discipline', params.discipline);
@@ -260,32 +313,12 @@ export async function queryPublishedProcedures(
     }
 
     return query.order('id', { ascending: true });
-  };
-
-  const { data, error } = await runQuery(
-    procedureThumbnailColumnSupported !== false,
-  );
-
-  if (error && isMissingThumbnailColumnError(error)) {
-    procedureThumbnailColumnSupported = false;
-    const retry = await runQuery(false);
-    if (retry.error) {
-      return { procedures: [], error: retry.error.message };
-    }
-    return {
-      procedures: ((retry.data || []) as unknown as ProcedureRow[]).map(
-        mapProcedureRow,
-      ),
-    };
-  }
+  });
 
   if (error) {
     return { procedures: [], error: error.message };
   }
 
-  if (procedureThumbnailColumnSupported !== false) {
-    procedureThumbnailColumnSupported = true;
-  }
   return {
     procedures: ((data || []) as unknown as ProcedureRow[]).map(
       mapProcedureRow,
@@ -301,43 +334,18 @@ export async function fetchProcedureById(procedureId: number): Promise<{
     return { procedure: null, error: supabaseConfigError };
   }
 
-  const res =
-    procedureThumbnailColumnSupported === false
-      ? await supabase
-          .from('procedures')
-          .select(PROCEDURE_SELECT_COLUMNS_BASE)
-          .eq('id', procedureId)
-          .maybeSingle()
-      : await supabase
-          .from('procedures')
-          .select(PROCEDURE_SELECT_COLUMNS_WITH_THUMB)
-          .eq('id', procedureId)
-          .maybeSingle();
-
-  if (res.error && isMissingThumbnailColumnError(res.error)) {
-    procedureThumbnailColumnSupported = false;
-    const retry = await supabase
+  const res = await runWithProcedureSchemaFallback((columns) =>
+    supabase!
       .from('procedures')
-      .select(PROCEDURE_SELECT_COLUMNS_BASE)
+      .select(columns)
       .eq('id', procedureId)
-      .maybeSingle();
-    if (retry.error) {
-      return { procedure: null, error: retry.error.message };
-    }
-    return {
-      procedure: retry.data
-        ? mapProcedureRow(retry.data as unknown as ProcedureRow)
-        : null,
-    };
-  }
+      .maybeSingle(),
+  );
 
   if (res.error) {
     return { procedure: null, error: res.error.message };
   }
 
-  if (procedureThumbnailColumnSupported !== false) {
-    procedureThumbnailColumnSupported = true;
-  }
   return {
     procedure: res.data
       ? mapProcedureRow(res.data as unknown as ProcedureRow)
@@ -605,6 +613,10 @@ export async function backfillMissingProcedureThumbnails(params: {
   const candidates = params.procedures.filter(
     (proc) =>
       !proc.thumbnailUrl &&
+      !proc.isExternalVideo &&
+      !proc.videoProvider &&
+      !proc.externalVideoUrl &&
+      Boolean(proc.storagePath) &&
       Boolean(proc.videoUrl) &&
       !inFlightThumbnailBackfillIds.has(proc.id) &&
       (params.canReviewAll || proc.authorId === params.userId),
