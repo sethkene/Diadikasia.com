@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copyright, ExternalLink, Play } from 'lucide-react';
+import { Check, Copyright, ExternalLink, Play, Trash2, X } from 'lucide-react';
 import { REVIEW_CHECKLIST } from '../data/seed';
 import type { SubmissionItem, SubmissionStatus } from '../types';
 import { getProcedureGradient } from '../utils/format';
@@ -14,6 +14,8 @@ interface ReviewQueueModalProps {
     submissionId: number,
     decision: Exclude<SubmissionStatus, 'pending'>,
   ) => void;
+  onClearRejectedSubmission?: (submissionId: number) => void;
+  onClearAllRejectedSubmissions?: (submissionIds: number[]) => void;
   onClose: () => void;
 }
 
@@ -29,11 +31,16 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
   onToggleCheck,
   onChangeNote,
   onDecide,
+  onClearRejectedSubmission,
+  onClearAllRejectedSubmissions,
   onClose,
 }) => {
   const [failedIds, setFailedIds] = useState<Set<number>>(() => new Set());
   const pending = queue.filter((q) => q.status === 'pending');
   const decided = queue.filter((q) => q.status !== 'pending');
+  const rejectedIds = decided
+    .filter((q) => q.status === 'rej')
+    .map((q) => q.id);
 
   return (
     <div
@@ -262,16 +269,41 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
 
         {decided.length > 0 && (
           <div className="space-y-2.5 pt-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Decided
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Decided
+              </h3>
+              {rejectedIds.length > 0 && onClearAllRejectedSubmissions && (
+                <button
+                  type="button"
+                  onClick={() => onClearAllRejectedSubmissions(rejectedIds)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 hover:text-red-800 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50/70 hover:bg-red-50 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear rejected ({rejectedIds.length})</span>
+                </button>
+              )}
+            </div>
             {decided.map((item) => (
               <div
                 key={item.id}
                 className="bg-white border border-slate-200 rounded-2xl p-4"
               >
-                <div className="font-semibold text-sm text-slate-900">
-                  {item.title}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-semibold text-sm text-slate-900 min-w-0">
+                    {item.title}
+                  </div>
+                  {item.status === 'rej' && onClearRejectedSubmission && (
+                    <button
+                      type="button"
+                      onClick={() => onClearRejectedSubmission(item.id)}
+                      title="Clear rejected item from history"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-red-700 px-2 py-1 rounded-lg hover:bg-red-50 shrink-0 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </button>
+                  )}
                 </div>
                 {item.credit?.ownerName && (
                   <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">

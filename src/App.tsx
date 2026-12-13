@@ -3,8 +3,10 @@ import {
   Bell,
   Film,
   Home as HomeIcon,
+  Moon,
   Plus,
   Search,
+  Sun,
   User,
   Users,
 } from 'lucide-react';
@@ -91,6 +93,15 @@ import {
   sanitizeClinicalTitle,
 } from './utils/clinicalTitle';
 import { normalizeCreditSourceUrl } from './utils/videoCredit';
+import {
+  applyAppTheme,
+  getStoredTheme,
+  type AppTheme,
+} from './utils/theme';
+import {
+  getClearedRejectedSubmissionIds,
+  saveClearedRejectedSubmissionIds,
+} from './utils/submissionHistory';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAuthoritativeMyProfile,
@@ -439,6 +450,10 @@ export default function App() {
       ? []
       : readStored(STORAGE_KEYS.submissions, INITIAL_SUBMISSIONS_QUEUE),
   );
+  const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
+  const [clearedRejectedSubIds, setClearedRejectedSubIds] = useState<
+    Set<number>
+  >(() => new Set());
   const [contributeOpen, setContributeOpen] = useState(false);
   const [contributeSubmitted, setContributeSubmitted] = useState(false);
   const [contributeSubmitting, setContributeSubmitting] = useState(false);
@@ -591,6 +606,70 @@ export default function App() {
       setToastVisible(false);
     }, 2600);
   }, []);
+
+  useEffect(() => {
+    applyAppTheme(theme);
+  }, [theme]);
+
+  const handleChangeTheme = useCallback((next: AppTheme) => {
+    setTheme(next);
+  }, []);
+
+  const submissionHistoryUserKey = user.id || user.email || '';
+
+  useEffect(() => {
+    if (!submissionHistoryUserKey) {
+      setClearedRejectedSubIds(new Set());
+      return;
+    }
+    setClearedRejectedSubIds(
+      new Set(getClearedRejectedSubmissionIds(submissionHistoryUserKey)),
+    );
+  }, [submissionHistoryUserKey]);
+
+  const visibleSubmissionsQueue = useMemo(
+    () =>
+      submissionsQueue.filter(
+        (item) =>
+          !(item.status === 'rej' && clearedRejectedSubIds.has(item.id)),
+      ),
+    [submissionsQueue, clearedRejectedSubIds],
+  );
+
+  const handleClearRejectedSubmission = useCallback(
+    (submissionId: number) => {
+      setClearedRejectedSubIds((prev) => {
+        const next = new Set(prev);
+        next.add(submissionId);
+        if (submissionHistoryUserKey) {
+          saveClearedRejectedSubmissionIds(submissionHistoryUserKey, next);
+        }
+        return next;
+      });
+      showToast('Rejected submission cleared from history');
+    },
+    [submissionHistoryUserKey, showToast],
+  );
+
+  const handleClearAllRejectedSubmissions = useCallback(
+    (submissionIds: number[]) => {
+      if (submissionIds.length === 0) return;
+      setClearedRejectedSubIds((prev) => {
+        const next = new Set(prev);
+        submissionIds.forEach((id) => next.add(id));
+        if (submissionHistoryUserKey) {
+          saveClearedRejectedSubmissionIds(submissionHistoryUserKey, next);
+        }
+        return next;
+      });
+      showToast(
+        submissionIds.length === 1
+          ? 'Cleared 1 rejected submission'
+          : `Cleared ${submissionIds.length} rejected submissions`,
+      );
+    },
+    [submissionHistoryUserKey, showToast],
+  );
 
   const applyLikedBaseline = useCallback(
     (list: ProcedureVideo[], likedIdSet: Set<number>): ProcedureVideo[] =>
@@ -4860,7 +4939,7 @@ export default function App() {
                   onClick={() => setRegionFilter(r)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                     active
-                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      ? 'bg-slate-900 dark:bg-teal-500 border-slate-900 dark:border-teal-500 text-white dark:text-slate-950 shadow-xs'
                       : 'bg-white border-slate-200/90 text-slate-700 hover:border-teal-300 hover:bg-teal-50/40 shadow-2xs'
                   }`}
                 >
@@ -4885,7 +4964,7 @@ export default function App() {
                   onClick={() => setCategoryFilter(cat)}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors min-h-[38px] ${
                     active
-                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      ? 'bg-slate-900 dark:bg-teal-500 border-slate-900 dark:border-teal-500 text-white dark:text-slate-950 shadow-xs'
                       : 'bg-white border-slate-200/90 text-slate-700 hover:border-teal-300 hover:bg-teal-50/40 shadow-2xs'
                   }`}
                 >
@@ -5004,6 +5083,7 @@ export default function App() {
       {authBgMounted && <AuthMediaBackground fadingOut={authBgFadingOut} />}
       {!authBgMounted && (
         <AppAmbientBackground
+          theme={theme}
           variant={
             activeTab === 'reels'
               ? 'reels'
@@ -5079,7 +5159,7 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {canContribute && (
               <button
                 type="button"
@@ -5090,6 +5170,29 @@ export default function App() {
                 <span>Contribute</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() =>
+                handleChangeTheme(theme === 'dark' ? 'light' : 'dark')
+              }
+              aria-label={
+                theme === 'dark'
+                  ? 'Switch to light mode'
+                  : 'Switch to dark mode'
+              }
+              title={
+                theme === 'dark'
+                  ? 'Switch to light mode'
+                  : 'Switch to dark mode'
+              }
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4.5 h-4.5 text-amber-300" />
+              ) : (
+                <Moon className="w-4.5 h-4.5" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setSheet({ kind: 'notifications' })}
@@ -5283,7 +5386,7 @@ export default function App() {
             user={user}
             accounts={accounts}
             applications={applications}
-            submissions={submissionsQueue}
+            submissions={visibleSubmissionsQueue}
             reports={reports}
             posts={posts}
             videos={videos}
@@ -5297,6 +5400,10 @@ export default function App() {
                 void updateMySharePopupsPreference(user.id, enabled);
               }
             }}
+            theme={theme}
+            onChangeTheme={handleChangeTheme}
+            onClearRejectedSubmission={handleClearRejectedSubmission}
+            onClearAllRejectedSubmissions={handleClearAllRejectedSubmissions}
             onUpdateClinicalTitle={handleUpdateClinicalTitle}
             onUploadAvatar={handleUploadAvatar}
             onRemoveAvatar={handleRemoveAvatar}
@@ -5437,7 +5544,7 @@ export default function App() {
 
       {reviewQueueOpen && canReviewVideos && (
         <ReviewQueueModal
-          queue={submissionsQueue}
+          queue={visibleSubmissionsQueue}
           busyIds={busyReviewIds}
           onToggleCheck={(subId, checkIndex) => {
             setSubmissionsQueue((prev) =>
@@ -5455,6 +5562,8 @@ export default function App() {
             );
           }}
           onDecide={handleReviewDecision}
+          onClearRejectedSubmission={handleClearRejectedSubmission}
+          onClearAllRejectedSubmissions={handleClearAllRejectedSubmissions}
           onClose={() => setReviewQueueOpen(false)}
         />
       )}

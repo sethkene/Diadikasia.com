@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import type { AppTheme } from '../utils/theme';
 
 interface NetworkInformationLike extends EventTarget {
   saveData?: boolean;
@@ -13,6 +14,7 @@ export type AmbientBackgroundVariant = 'study' | 'social' | 'reels';
 
 interface AppAmbientBackgroundProps {
   variant: AmbientBackgroundVariant;
+  theme?: AppTheme;
 }
 
 /**
@@ -53,217 +55,249 @@ function shouldStayStatic(): boolean {
   return false;
 }
 
-const ClinicalChartBackdrop: React.FC = () => (
-  <div className="ambient-study-root" aria-hidden="true">
-    {/* Soft overhead surgical-daylight washes */}
-    <div className="ambient-study-glow" />
+const ClinicalChartBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
+  const gridStroke = isDark ? '#22d3ee' : '#0e7490';
+  const ecgSecondary = isDark ? '#5eead4' : '#0f766e';
 
-    {/* Precision two-scale clinical ECG chart grid + quiet resting sinus trace */}
-    <svg
-      className="absolute inset-0 w-full h-full"
-      xmlns="http://www.w3.org/2000/svg"
-      preserveAspectRatio="none"
-    >
-      <defs>
-        <pattern
-          id="clinical-chart-minor"
-          width="24"
-          height="24"
-          patternUnits="userSpaceOnUse"
-        >
-          <path
-            d="M 24 0 L 0 0 0 24"
-            fill="none"
-            stroke="#0e7490"
-            strokeOpacity="0.045"
-            strokeWidth="0.75"
-          />
-        </pattern>
-        <pattern
-          id="clinical-chart-major"
-          width="120"
-          height="120"
-          patternUnits="userSpaceOnUse"
-        >
-          <rect width="120" height="120" fill="url(#clinical-chart-minor)" />
-          <path
-            d="M 120 0 L 0 0 0 120"
-            fill="none"
-            stroke="#0e7490"
-            strokeOpacity="0.095"
-            strokeWidth="1"
-          />
-          <path
-            d="M 116 0 L 120 0 M 0 116 L 0 120"
-            fill="none"
-            stroke="#0e7490"
-            strokeOpacity="0.16"
-            strokeWidth="1.2"
-          />
-        </pattern>
-        <radialGradient id="clinical-chart-fade" cx="50%" cy="32%" r="74%">
-          <stop offset="0%" stopColor="white" stopOpacity="0.92" />
-          <stop offset="68%" stopColor="white" stopOpacity="0.65" />
-          <stop offset="100%" stopColor="white" stopOpacity="0.22" />
-        </radialGradient>
-        <mask id="clinical-chart-mask">
-          <rect width="100%" height="100%" fill="url(#clinical-chart-fade)" />
-        </mask>
-      </defs>
+  return (
+    <div className="ambient-study-root" aria-hidden="true">
+      {/* Soft overhead surgical-daylight / dark-monitor washes */}
+      <div className="ambient-study-glow" />
 
-      <rect
-        width="100%"
-        height="100%"
-        fill="url(#clinical-chart-major)"
-        mask="url(#clinical-chart-mask)"
-      />
-    </svg>
+      {/* Precision two-scale clinical ECG chart grid + quiet resting sinus trace */}
+      <svg
+        className="absolute inset-0 w-full h-full"
+        xmlns="http://www.w3.org/2000/svg"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <pattern
+            id="clinical-chart-minor"
+            width="24"
+            height="24"
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d="M 24 0 L 0 0 0 24"
+              fill="none"
+              stroke={gridStroke}
+              strokeOpacity={isDark ? '0.055' : '0.045'}
+              strokeWidth="0.75"
+            />
+          </pattern>
+          <pattern
+            id="clinical-chart-major"
+            width="120"
+            height="120"
+            patternUnits="userSpaceOnUse"
+          >
+            <rect width="120" height="120" fill="url(#clinical-chart-minor)" />
+            <path
+              d="M 120 0 L 0 0 0 120"
+              fill="none"
+              stroke={gridStroke}
+              strokeOpacity={isDark ? '0.11' : '0.095'}
+              strokeWidth="1"
+            />
+            <path
+              d="M 116 0 L 120 0 M 0 116 L 0 120"
+              fill="none"
+              stroke={gridStroke}
+              strokeOpacity={isDark ? '0.2' : '0.16'}
+              strokeWidth="1.2"
+            />
+          </pattern>
+          <radialGradient id="clinical-chart-fade" cx="50%" cy="32%" r="74%">
+            <stop offset="0%" stopColor="white" stopOpacity="0.92" />
+            <stop offset="68%" stopColor="white" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="white" stopOpacity="0.22" />
+          </radialGradient>
+          <mask id="clinical-chart-mask">
+            <rect width="100%" height="100%" fill="url(#clinical-chart-fade)" />
+          </mask>
+        </defs>
 
-    {/* Quiet resting sinus ECG baseline trace tucked along the upper horizon */}
-    <svg
-      className="absolute top-16 right-0 w-[680px] max-w-[92vw] h-32 opacity-75"
-      viewBox="0 0 680 128"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      preserveAspectRatio="xMaxYMid meet"
-    >
-      <defs>
-        <linearGradient id="study-ecg-stroke" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#0e7490" stopOpacity="0" />
-          <stop offset="28%" stopColor="#0e7490" stopOpacity="0.14" />
-          <stop offset="75%" stopColor="#0f766e" stopOpacity="0.18" />
-          <stop offset="100%" stopColor="#0e7490" stopOpacity="0.03" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M 0 74 L 138 74 C 148 74 152 64 162 64 C 172 64 176 74 186 74 L 210 74 L 220 82 L 234 22 L 248 104 L 260 74 L 288 74 C 300 74 308 58 322 58 C 336 58 344 74 358 74 L 468 74 C 478 74 482 65 492 65 C 502 65 506 74 516 74 L 538 74 L 548 82 L 562 28 L 575 98 L 586 74 L 680 74"
-        stroke="url(#study-ecg-stroke)"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+        <rect
+          width="100%"
+          height="100%"
+          fill="url(#clinical-chart-major)"
+          mask="url(#clinical-chart-mask)"
+        />
+      </svg>
 
-    {/* Subtle corner calibration crosshairs */}
-    <svg
-      className="hidden md:block absolute bottom-8 left-8 w-16 h-16 opacity-30"
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path
-        d="M 12 0 V 24 M 0 12 H 24"
-        stroke="#0e7490"
-        strokeWidth="1"
-        strokeOpacity="0.55"
-      />
-      <circle
-        cx="12"
-        cy="12"
-        r="5"
-        stroke="#0e7490"
-        strokeWidth="0.9"
-        strokeOpacity="0.4"
-      />
-    </svg>
-  </div>
-);
+      {/* Quiet resting sinus ECG baseline trace tucked along the upper horizon */}
+      <svg
+        className="absolute top-16 right-0 w-[680px] max-w-[92vw] h-32 opacity-75"
+        viewBox="0 0 680 128"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        preserveAspectRatio="xMaxYMid meet"
+      >
+        <defs>
+          <linearGradient id="study-ecg-stroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={gridStroke} stopOpacity="0" />
+            <stop
+              offset="28%"
+              stopColor={gridStroke}
+              stopOpacity={isDark ? '0.2' : '0.14'}
+            />
+            <stop
+              offset="75%"
+              stopColor={ecgSecondary}
+              stopOpacity={isDark ? '0.24' : '0.18'}
+            />
+            <stop offset="100%" stopColor={gridStroke} stopOpacity="0.03" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M 0 74 L 138 74 C 148 74 152 64 162 64 C 172 64 176 74 186 74 L 210 74 L 220 82 L 234 22 L 248 104 L 260 74 L 288 74 C 300 74 308 58 322 58 C 336 58 344 74 358 74 L 468 74 C 478 74 482 65 492 65 C 502 65 506 74 516 74 L 538 74 L 548 82 L 562 28 L 575 98 L 586 74 L 680 74"
+          stroke="url(#study-ecg-stroke)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
 
-const PulseRingsBackdrop: React.FC = () => (
-  <div className="ambient-social-root" aria-hidden="true">
-    {/* Serene deep clinical teal-slate atmosphere */}
-    <div className="ambient-social-glow" />
+      {/* Subtle corner calibration crosshairs */}
+      <svg
+        className="hidden md:block absolute bottom-8 left-8 w-16 h-16 opacity-30"
+        viewBox="0 0 64 64"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M 12 0 V 24 M 0 12 H 24"
+          stroke={gridStroke}
+          strokeWidth="1"
+          strokeOpacity="0.55"
+        />
+        <circle
+          cx="12"
+          cy="12"
+          r="5"
+          stroke={gridStroke}
+          strokeWidth="0.9"
+          strokeOpacity="0.4"
+        />
+      </svg>
+    </div>
+  );
+};
 
-    {/* Primary upper-right concentric stethoscope-pulse rings (echoing Diadikasia splash logo) */}
-    <svg
-      className="ambient-pulse-cluster absolute -top-24 -right-24 w-[620px] h-[620px] sm:w-[760px] sm:h-[760px]"
-      viewBox="0 0 760 760"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle
-        cx="380"
-        cy="380"
-        r="96"
-        stroke="#22d3ee"
-        strokeOpacity="0.16"
-        strokeWidth="1.25"
-      />
-      <circle
-        cx="380"
-        cy="380"
-        r="168"
-        stroke="#22d3ee"
-        strokeOpacity="0.13"
-        strokeWidth="1.1"
-      />
-      <circle
-        cx="380"
-        cy="380"
-        r="242"
-        stroke="#5eead4"
-        strokeOpacity="0.1"
-        strokeWidth="1"
-        strokeDasharray="6 10"
-      />
-      <circle
-        cx="380"
-        cy="380"
-        r="316"
-        stroke="#22d3ee"
-        strokeOpacity="0.08"
-        strokeWidth="1"
-      />
-      <circle
-        cx="380"
-        cy="380"
-        r="374"
-        stroke="#99f6e4"
-        strokeOpacity="0.055"
-        strokeWidth="1"
-      />
-      <circle cx="380" cy="380" r="18" fill="#1a9db3" fillOpacity="0.14" />
-      <circle cx="380" cy="380" r="5" fill="#5eead4" fillOpacity="0.32" />
-    </svg>
+const PulseRingsBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
+  const primary = isDark ? '#22d3ee' : '#0e7490';
+  const secondary = isDark ? '#5eead4' : '#0f766e';
+  const outer = isDark ? '#99f6e4' : '#14b8a6';
 
-    {/* Quiet lower-left echo rings for balanced desktop & mobile depth */}
-    <svg
-      className="ambient-pulse-cluster-slow absolute -bottom-32 -left-28 w-[460px] h-[460px] sm:w-[560px] sm:h-[560px]"
-      viewBox="0 0 560 560"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle
-        cx="280"
-        cy="280"
-        r="92"
-        stroke="#5eead4"
-        strokeOpacity="0.11"
-        strokeWidth="1.1"
-      />
-      <circle
-        cx="280"
-        cy="280"
-        r="168"
-        stroke="#22d3ee"
-        strokeOpacity="0.085"
-        strokeWidth="1"
-      />
-      <circle
-        cx="280"
-        cy="280"
-        r="248"
-        stroke="#5eead4"
-        strokeOpacity="0.06"
-        strokeWidth="1"
-        strokeDasharray="4 10"
-      />
-    </svg>
-  </div>
-);
+  return (
+    <div className="ambient-social-root" aria-hidden="true">
+      {/* Harmonized clinical seafoam-mist (light) or midnight teal-slate (dark) */}
+      <div className="ambient-social-glow" />
+
+      {/* Primary upper-right concentric stethoscope-pulse rings */}
+      <svg
+        className="ambient-pulse-cluster absolute -top-24 -right-24 w-[620px] h-[620px] sm:w-[760px] sm:h-[760px]"
+        viewBox="0 0 760 760"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle
+          cx="380"
+          cy="380"
+          r="96"
+          stroke={primary}
+          strokeOpacity={isDark ? '0.16' : '0.14'}
+          strokeWidth="1.25"
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="168"
+          stroke={primary}
+          strokeOpacity={isDark ? '0.13' : '0.11'}
+          strokeWidth="1.1"
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="242"
+          stroke={secondary}
+          strokeOpacity={isDark ? '0.1' : '0.09'}
+          strokeWidth="1"
+          strokeDasharray="6 10"
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="316"
+          stroke={primary}
+          strokeOpacity={isDark ? '0.08' : '0.075'}
+          strokeWidth="1"
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="374"
+          stroke={outer}
+          strokeOpacity={isDark ? '0.055' : '0.06'}
+          strokeWidth="1"
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="18"
+          fill={primary}
+          fillOpacity={isDark ? '0.14' : '0.09'}
+        />
+        <circle
+          cx="380"
+          cy="380"
+          r="5"
+          fill={secondary}
+          fillOpacity={isDark ? '0.32' : '0.24'}
+        />
+      </svg>
+
+      {/* Quiet lower-left echo rings for balanced desktop & mobile depth */}
+      <svg
+        className="ambient-pulse-cluster-slow absolute -bottom-32 -left-28 w-[460px] h-[460px] sm:w-[560px] sm:h-[560px]"
+        viewBox="0 0 560 560"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle
+          cx="280"
+          cy="280"
+          r="92"
+          stroke={secondary}
+          strokeOpacity={isDark ? '0.11' : '0.1'}
+          strokeWidth="1.1"
+        />
+        <circle
+          cx="280"
+          cy="280"
+          r="168"
+          stroke={primary}
+          strokeOpacity={isDark ? '0.085' : '0.08'}
+          strokeWidth="1"
+        />
+        <circle
+          cx="280"
+          cy="280"
+          r="248"
+          stroke={secondary}
+          strokeOpacity={isDark ? '0.06' : '0.06'}
+          strokeWidth="1"
+          strokeDasharray="4 10"
+        />
+      </svg>
+    </div>
+  );
+};
 
 export const AppAmbientBackground: React.FC<AppAmbientBackgroundProps> = ({
   variant,
+  theme = 'light',
 }) => {
   const [staticOnly, setStaticOnly] = useState<boolean>(() => shouldStayStatic());
   const [isTabHidden, setIsTabHidden] = useState<boolean>(() =>
@@ -350,12 +384,14 @@ export const AppAmbientBackground: React.FC<AppAmbientBackgroundProps> = ({
     setFailedIndices((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
   }, []);
 
+  const isDark = theme === 'dark';
+
   if (variant === 'study') {
-    return <ClinicalChartBackdrop />;
+    return <ClinicalChartBackdrop isDark={isDark} />;
   }
 
   if (variant === 'social') {
-    return <PulseRingsBackdrop />;
+    return <PulseRingsBackdrop isDark={isDark} />;
   }
 
   return (

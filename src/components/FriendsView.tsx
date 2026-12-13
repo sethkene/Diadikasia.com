@@ -538,7 +538,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             className={`max-w-[82%] w-fit px-3.5 py-2.5 rounded-2xl text-sm ${
               m.me
                 ? 'bg-teal-600 text-white rounded-br-xs'
-                : 'bg-white border border-slate-200 text-slate-900 rounded-bl-xs'
+                : 'bg-white/95 dark:bg-[#122b3d] border border-teal-900/10 dark:border-teal-300/15 text-slate-900 dark:text-slate-100 rounded-bl-xs'
             }`}
           >
             {m.replyTo && (
@@ -550,12 +550,12 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 className={`w-full text-left rounded-xl px-2.5 py-1.5 mb-2 transition-colors border ${
                   m.me
                     ? 'bg-teal-700/55 hover:bg-teal-700/75 border-white/15 text-teal-50'
-                    : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200 text-slate-700'
+                    : 'bg-teal-50/75 dark:bg-[#0b1d2a] hover:bg-teal-100/70 dark:hover:bg-[#153145] border-teal-900/10 dark:border-teal-300/15 text-slate-700 dark:text-slate-200'
                 }`}
               >
                 <div
                   className={`flex items-center gap-1 text-[11px] font-bold truncate ${
-                    m.me ? 'text-teal-100' : 'text-teal-700'
+                    m.me ? 'text-teal-100' : 'text-teal-700 dark:text-teal-300'
                   }`}
                 >
                   <Reply className="w-3 h-3 shrink-0" />
@@ -563,7 +563,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 </div>
                 <div
                   className={`text-xs line-clamp-2 mt-0.5 break-words ${
-                    m.me ? 'text-white/90' : 'text-slate-600'
+                    m.me ? 'text-white/90' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {m.replyTo.text}
@@ -669,17 +669,17 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     <div
       className={
         isMobileOverlay
-          ? 'fixed inset-0 z-30 bg-slate-50 flex flex-col'
-          : 'bg-white border border-slate-200 rounded-2xl flex flex-col h-[560px] overflow-hidden'
+          ? 'fixed inset-0 z-30 bg-[#edf6f7] dark:bg-[#081722] flex flex-col'
+          : 'social-surface border rounded-2xl flex flex-col h-[560px] overflow-hidden'
       }
     >
-      <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
+      <div className="bg-white/75 dark:bg-[#0c202e]/90 border-b border-teal-900/10 dark:border-teal-300/15 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
         <button
           type="button"
           onClick={() => onSelectChat(null)}
           className={`${
             isMobileOverlay ? 'inline-flex' : 'lg:hidden inline-flex'
-          } items-center gap-1 text-sm font-semibold text-teal-600 min-h-[40px]`}
+          } items-center gap-1 text-sm font-semibold text-teal-700 dark:text-teal-300 min-h-[40px]`}
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back</span>
@@ -699,20 +699,22 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             {(friend.online || friend.lastSeen) && (
               <span
                 title={friend.online ? 'Online' : 'Offline'}
-                className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-[#0c202e] ${
                   friend.online ? 'bg-emerald-500' : 'bg-slate-400'
                 }`}
               />
             )}
           </UserAvatar>
           <div className="min-w-0">
-            <div className="font-display font-bold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+            <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
               {friend.name}
             </div>
             {(friend.online || friend.lastSeen || friend.role) && (
               <div
                 className={`text-xs truncate ${
-                  friend.online ? 'text-emerald-600 font-medium' : 'text-slate-500'
+                  friend.online
+                    ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {friend.online
@@ -728,22 +730,22 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         <button
           type="button"
           onClick={onOpenStudyInvite}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-2 rounded-xl min-h-[40px] shrink-0 transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-200 bg-teal-600/10 dark:bg-teal-400/15 hover:bg-teal-600/15 dark:hover:bg-teal-400/25 px-3 py-2 rounded-xl min-h-[40px] shrink-0 transition-colors"
         >
           <CalendarPlus className="w-4 h-4" />
           <span>Study invite</span>
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-2.5 bg-slate-50/70">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-2.5 bg-teal-950/[0.025] dark:bg-[#071520]/55">
         {chatError && (
-          <div className="rounded-xl border border-red-200 bg-red-50/80 p-3 text-xs text-red-800 flex items-center justify-between gap-2">
+          <div className="rounded-xl border border-red-200 dark:border-red-400/30 bg-red-50/80 dark:bg-red-950/40 p-3 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
             <span>{chatError}</span>
             {onRetryChat && (
               <button
                 type="button"
                 onClick={() => onRetryChat(friend.name)}
-                className="font-semibold text-teal-700 hover:underline shrink-0"
+                className="font-semibold text-teal-700 dark:text-teal-300 hover:underline shrink-0"
               >
                 Retry
               </button>
@@ -752,7 +754,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         )}
 
         {chatLoading && activeMessages.length === 0 ? (
-          <p className="text-sm text-slate-500 text-center py-8">
+          <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
             Loading messages…
           </p>
         ) : activeMessages.length > 0 ? (
@@ -760,7 +762,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             renderMessage(m, i, friend, i === lastOutgoingIdx, isMobileOverlay),
           )
         ) : !chatError ? (
-          <p className="text-sm text-slate-500 text-center py-8">
+          <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
             Say hello, or invite them to study together.
           </p>
         ) : null}
@@ -770,14 +772,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       </div>
 
       {replyTarget && (
-        <div className="bg-slate-50 border-t border-slate-200 px-3 pt-2.5 pb-1 shrink-0">
-          <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center gap-2.5">
-            <Reply className="w-4 h-4 text-teal-600 shrink-0" />
+        <div className="bg-white/70 dark:bg-[#0b1d2a]/90 border-t border-teal-900/10 dark:border-teal-300/15 px-3 pt-2.5 pb-1 shrink-0">
+          <div className="social-surface-subtle border rounded-xl px-3 py-2 flex items-center gap-2.5">
+            <Reply className="w-4 h-4 text-teal-600 dark:text-teal-300 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-teal-700 truncate">
+              <div className="text-xs font-bold text-teal-700 dark:text-teal-300 truncate">
                 Replying to {resolveReplyAuthorLabel(replyTarget, friend)}
               </div>
-              <div className="text-xs text-slate-600 truncate mt-0.5">
+              <div className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
                 {replyTarget.text}
               </div>
             </div>
@@ -785,7 +787,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               type="button"
               onClick={() => setReplyTarget(null)}
               aria-label="Cancel reply"
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center shrink-0 transition-colors"
+              className="w-8 h-8 rounded-lg hover:bg-teal-900/10 dark:hover:bg-teal-300/15 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 flex items-center justify-center shrink-0 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -795,7 +797,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
       <form
         onSubmit={handleSend}
-        className="bg-white border-t border-slate-200 p-3 flex items-center gap-2 shrink-0"
+        className="bg-white/80 dark:bg-[#0c202e]/95 border-t border-teal-900/10 dark:border-teal-300/15 p-3 flex items-center gap-2 shrink-0"
       >
         <input
           ref={isMobileOverlay ? mobileInputRef : desktopInputRef}
@@ -814,7 +816,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               ? `Reply to ${resolveReplyAuthorLabel(replyTarget, friend)}…`
               : 'Message'
           }
-          className="flex-1 border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:bg-slate-50"
+          className="flex-1 border border-teal-900/15 dark:border-teal-300/20 bg-white/90 dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60"
         />
         <button
           type="submit"
@@ -833,20 +835,20 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       {/* Left column: Add friend + Friends list */}
       <div className="lg:col-span-5 space-y-5">
         {isAdministrativeAccount ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1.5">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          <div className="social-surface border rounded-2xl p-4 space-y-1.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-teal-800/80 dark:text-teal-300/85">
               Account privacy active
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Administrative accounts are private across Diadikasia and do not
               appear in member directories or send and receive friend requests.
             </p>
           </div>
         ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <div className="social-surface border rounded-2xl p-4">
           <label
             htmlFor="friend-search"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
+            className="block text-xs font-bold uppercase tracking-wider text-teal-900/75 dark:text-teal-200/85 mb-2"
           >
             Add a friend
           </label>
@@ -856,21 +858,23 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             value={friendQuery}
             onChange={(e) => setFriendQuery(e.target.value)}
             placeholder="Search by name"
-            className="w-full border border-slate-300 bg-white rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+            className="w-full border border-teal-900/15 dark:border-teal-300/20 bg-white/85 dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
           />
 
           {q && (
             <div className="mt-3 space-y-2">
               {discoverLoading ? (
-                <p className="text-xs text-slate-500">Searching people…</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Searching people…
+                </p>
               ) : discoverError ? (
-                <div className="rounded-xl border border-red-200 bg-red-50/60 p-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+                <div className="rounded-xl border border-red-200 dark:border-red-400/30 bg-red-50/70 dark:bg-red-950/40 p-2.5 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
                   <span>{discoverError}</span>
                   {onRetryDiscover && (
                     <button
                       type="button"
                       onClick={onRetryDiscover}
-                      className="font-semibold text-teal-700 hover:underline shrink-0"
+                      className="font-semibold text-teal-700 dark:text-teal-300 hover:underline shrink-0"
                     >
                       Retry
                     </button>
@@ -895,7 +899,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   return (
                     <div
                       key={person.id || person.name}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl social-surface-subtle border"
                     >
                       <button
                         type="button"
@@ -909,11 +913,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           sizeClass="w-10 h-10 text-xs"
                         />
                         <div className="min-w-0">
-                          <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                          <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
                             {person.name}
                           </div>
                           {person.role && (
-                            <div className="text-xs text-slate-500 truncate">
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                               {person.role}
                             </div>
                           )}
@@ -934,14 +938,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => onDeclineRequest(incomingReq.id)}
-                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold min-h-[34px]"
+                            className="px-2.5 py-1.5 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] hover:bg-white dark:hover:bg-[#143246] disabled:opacity-60 text-slate-700 dark:text-slate-200 text-xs font-semibold min-h-[34px]"
                           >
                             Decline
                           </button>
                         </div>
                       ) : isSent ? (
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-medium text-slate-500">
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                             Requested
                           </span>
                           {outgoingReq && onCancelRequest && (
@@ -949,7 +953,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                               type="button"
                               disabled={isBusy}
                               onClick={() => onCancelRequest(outgoingReq.id)}
-                              className="text-xs font-semibold text-slate-600 hover:text-red-700 disabled:opacity-60"
+                              className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-300 disabled:opacity-60"
                             >
                               Cancel
                             </button>
@@ -970,7 +974,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   );
                 })
               ) : (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   No one found. Invite them with a link below.
                 </p>
               )}
@@ -978,8 +982,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           )}
 
           {outgoingRequests.length > 0 && (
-            <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <div className="mt-3 pt-3 border-t border-teal-900/10 dark:border-teal-300/15 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-teal-900/70 dark:text-teal-200/80">
                 Sent requests ({outgoingRequests.length})
               </div>
               {outgoingRequests.map((req) => {
@@ -987,7 +991,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 return (
                   <div
                     key={req.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200"
+                    className="flex items-center justify-between gap-2 p-2 rounded-xl social-surface-subtle border"
                   >
                     <button
                       type="button"
@@ -1001,11 +1005,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         sizeClass="w-9 h-9 text-xs"
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-xs text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                        <div className="font-semibold text-xs text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
                           {req.name}
                         </div>
                         {req.role && (
-                          <div className="text-[11px] text-slate-500 truncate">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                             {req.role}
                           </div>
                         )}
@@ -1016,7 +1020,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => onCancelRequest(req.id)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-700 shrink-0"
+                        className="px-2.5 py-1 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] hover:bg-white dark:hover:bg-[#143246] disabled:opacity-60 text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0"
                       >
                         {isBusy ? 'Cancelling…' : 'Cancel'}
                       </button>
@@ -1030,17 +1034,17 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           <button
             type="button"
             onClick={onCopyInviteLink}
-            className="mt-3 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 min-h-[44px] transition-colors"
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-teal-900/15 dark:border-teal-300/20 bg-white/75 dark:bg-[#0d2433]/80 hover:bg-white dark:hover:bg-[#133245] text-sm font-semibold text-slate-800 dark:text-slate-100 min-h-[44px] transition-colors"
           >
-            <Link2 className="w-4 h-4 text-slate-500" />
+            <Link2 className="w-4 h-4 text-teal-700 dark:text-teal-300" />
             <span>Invite someone who isn’t on Diadikasia</span>
           </button>
         </div>
         )}
 
         {incomingRequests.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+          <div className="social-surface border rounded-2xl p-4">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-teal-900/75 dark:text-teal-200/85 mb-2.5">
               Friend requests ({incomingRequests.length})
             </h2>
             <div className="space-y-2">
@@ -1049,7 +1053,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 return (
                   <div
                     key={req.id}
-                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl social-surface-subtle border"
                   >
                     <button
                       type="button"
@@ -1063,11 +1067,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         sizeClass="w-10 h-10 text-xs"
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-sm text-slate-900 truncate group-hover:text-teal-700 group-hover:underline">
+                        <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
                           {req.name}
                         </div>
                         {req.role && (
-                          <div className="text-xs text-slate-500 truncate">
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                             {req.role}
                           </div>
                         )}
@@ -1089,7 +1093,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => onDeclineRequest(req.id)}
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-semibold min-h-[36px]"
+                          className="px-3 py-1.5 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] hover:bg-white dark:hover:bg-[#143246] disabled:opacity-60 text-slate-800 dark:text-slate-200 text-xs font-semibold min-h-[36px]"
                         >
                           Decline
                         </button>
@@ -1103,7 +1107,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         )}
 
         <div>
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-white auth-text-legible mb-2.5">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-teal-900/80 dark:text-teal-200/85 mb-2.5 px-0.5">
             Friends ({friends.length})
           </h2>
           {loading ? (
@@ -1111,22 +1115,24 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               {[0, 1].map((idx) => (
                 <div
                   key={idx}
-                  className="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 bg-white animate-pulse"
+                  className="flex items-center gap-3 p-3.5 rounded-2xl border social-surface animate-pulse"
                 >
-                  <div className="w-11 h-11 rounded-full bg-slate-200 shrink-0" />
+                  <div className="w-11 h-11 rounded-full bg-teal-900/10 dark:bg-teal-300/15 shrink-0" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-3.5 w-32 bg-slate-200 rounded" />
-                    <div className="h-3 w-24 bg-slate-200 rounded" />
+                    <div className="h-3.5 w-32 bg-teal-900/10 dark:bg-teal-300/15 rounded" />
+                    <div className="h-3 w-24 bg-teal-900/10 dark:bg-teal-300/15 rounded" />
                   </div>
                 </div>
               ))}
             </div>
           ) : error ? (
-            <div className="bg-white border border-red-200 rounded-2xl p-4">
-              <div className="font-semibold text-sm text-slate-900">
+            <div className="social-surface border border-red-300/60 dark:border-red-400/30 rounded-2xl p-4">
+              <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">
                 Unable to load friends
               </div>
-              <p className="text-xs text-slate-600 mt-1">{error}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                {error}
+              </p>
               {onRetry && (
                 <button
                   type="button"
@@ -1138,7 +1144,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               )}
             </div>
           ) : friends.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-600">
+            <div className="social-surface border rounded-2xl p-4 text-xs text-slate-600 dark:text-slate-300">
               No confirmed friends yet. Search by name above or share an invite
               link to connect.
             </div>
@@ -1167,10 +1173,10 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     key={friend.id || friend.name}
                     type="button"
                     onClick={() => onSelectChat(friend.name)}
-                    className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-colors ${
+                    className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
                       isSelected
-                        ? 'bg-teal-50/70 border-teal-500'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
+                        ? 'bg-teal-600/12 dark:bg-teal-400/16 border-teal-600/55 dark:border-teal-400/50 backdrop-blur-md shadow-xs'
+                        : 'social-surface hover:border-teal-700/30 dark:hover:border-teal-300/30'
                     }`}
                   >
                     <UserAvatar
@@ -1182,7 +1188,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       {(friend.online || friend.lastSeen) && (
                         <span
                           title={friend.online ? 'Online' : 'Offline'}
-                          className={`absolute right-0 bottom-0 w-3 h-3 rounded-full border-2 border-white ${
+                          className={`absolute right-0 bottom-0 w-3 h-3 rounded-full border-2 border-white dark:border-[#0d212f] ${
                             friend.online ? 'bg-emerald-500' : 'bg-slate-400'
                           }`}
                         />
@@ -1190,11 +1196,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     </UserAvatar>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="font-semibold text-sm text-slate-900 truncate">
+                        <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                           {friend.name}
                         </div>
                         {lastTime && (
-                          <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
                             {lastTime}
                           </span>
                         )}
@@ -1202,7 +1208,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       {(friend.online || friend.lastSeen || friend.role) && (
                         <div
                           className={`text-xs ${
-                            friend.online ? 'text-emerald-600' : 'text-slate-500'
+                            friend.online
+                              ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                              : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {friend.online
@@ -1212,7 +1220,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                             : friend.role}
                         </div>
                       )}
-                      <div className="text-xs text-slate-500 truncate mt-0.5">
+                      <div className="text-xs text-slate-600 dark:text-slate-300/85 truncate mt-0.5">
                         {preview}
                       </div>
                     </div>
@@ -1234,11 +1242,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         {selectedFriend ? (
           renderChatPanel(selectedFriend, false)
         ) : (
-          <div className="bg-slate-950/30 border border-white/35 rounded-2xl p-10 text-center h-[560px] flex flex-col items-center justify-center">
-            <div className="font-display font-extrabold text-base text-white auth-text-legible">
+          <div className="social-surface border border-dashed rounded-2xl p-10 text-center h-[560px] flex flex-col items-center justify-center">
+            <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
               Select a friend to message or schedule a study session
             </div>
-            <p className="text-sm font-semibold text-white/95 auth-text-legible mt-1.5 max-w-sm">
+            <p className="text-sm text-slate-600 dark:text-slate-300 mt-1.5 max-w-sm">
               You can send procedure study invites, reminders, and share
               community reels directly with friends.
             </p>

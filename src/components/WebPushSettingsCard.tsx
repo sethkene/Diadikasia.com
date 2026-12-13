@@ -66,7 +66,7 @@ export const WebPushSettingsCard: React.FC<WebPushSettingsCardProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+    <div className="social-surface border rounded-2xl p-5 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
           {snapshot.status === 'enabled' ? (

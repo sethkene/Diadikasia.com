@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -11,6 +12,12 @@
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  [data-theme="dark"] body {
+    background-color: #08131d;
+    color: #e2e8f0;
   }
 
   h1, h2, h3, .font-display {
@@ -312,6 +319,7 @@
   z-index: 0;
   overflow: hidden;
   background: linear-gradient(180deg, #f3f8f9 0%, #f7fafb 48%, #eef4f6 100%);
+  transition: background 0.25s ease;
 }
 .ambient-study-glow {
   position: absolute;
@@ -321,6 +329,16 @@
     radial-gradient(50% 42% at 8% 92%, rgba(15, 118, 138, 0.075) 0%, transparent 72%);
 }
 
+[data-theme="dark"] .ambient-study-root {
+  background: linear-gradient(180deg, #07121b 0%, #0a1924 50%, #0c1f2c 100%);
+}
+[data-theme="dark"] .ambient-study-glow {
+  background:
+    radial-gradient(62% 48% at 88% 6%, rgba(34, 211, 238, 0.12) 0%, rgba(20, 148, 168, 0.04) 48%, transparent 76%),
+    radial-gradient(50% 42% at 8% 92%, rgba(20, 184, 166, 0.09) 0%, transparent 72%);
+}
+
+/* Light mode Pulse Rings: soft clinical seafoam-mist that harmonizes naturally with cards */
 .ambient-social-root {
   position: fixed;
   inset: 0;
@@ -328,15 +346,186 @@
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
-  background: linear-gradient(155deg, #091d2c 0%, #0e2e3f 50%, #123e4f 100%);
+  background: linear-gradient(155deg, #e7f3f5 0%, #edf6f7 50%, #e0eff2 100%);
+  transition: background 0.25s ease;
 }
 .ambient-social-glow {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(54% 48% at 86% 14%, rgba(26, 157, 179, 0.24) 0%, rgba(26, 157, 179, 0.06) 54%, transparent 78%),
-    radial-gradient(48% 44% at 10% 90%, rgba(20, 184, 166, 0.14) 0%, transparent 74%);
+    radial-gradient(56% 48% at 86% 14%, rgba(14, 116, 144, 0.12) 0%, rgba(14, 116, 144, 0.03) 54%, transparent 78%),
+    radial-gradient(48% 44% at 10% 90%, rgba(15, 118, 110, 0.09) 0%, transparent 74%);
 }
+
+/* Dark mode Pulse Rings: serene midnight teal-slate */
+[data-theme="dark"] .ambient-social-root {
+  background: linear-gradient(155deg, #071722 0%, #0b2433 50%, #0f3241 100%);
+}
+[data-theme="dark"] .ambient-social-glow {
+  background:
+    radial-gradient(54% 48% at 86% 14%, rgba(26, 157, 179, 0.22) 0%, rgba(26, 157, 179, 0.06) 54%, transparent 78%),
+    radial-gradient(48% 44% at 10% 90%, rgba(20, 184, 166, 0.13) 0%, transparent 74%);
+}
+
+/* Harmonized frosted surfaces for Friends & Profile so cards blend with Pulse Rings in both themes */
+.social-surface {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(14, 116, 144, 0.14);
+}
+.social-surface-subtle {
+  background-color: rgba(235, 246, 248, 0.72);
+  border-color: rgba(14, 116, 144, 0.13);
+}
+[data-theme="dark"] .social-surface {
+  background-color: rgba(13, 33, 47, 0.8);
+  border-color: rgba(94, 234, 212, 0.14);
+}
+[data-theme="dark"] .social-surface-subtle {
+  background-color: rgba(9, 25, 36, 0.72);
+  border-color: rgba(94, 234, 212, 0.12);
+}
+
+/* Cohesive Dark Mode defaults for standard app cards, modals, sheets, and inputs
+   while letting explicit dark:* utilities and intentional dark media surfaces take precedence */
+[data-theme="dark"] .splash {
+  background: #08131d;
+}
+[data-theme="dark"] :not(.splash):not(.splash *) > .bg-white:not([class*="dark:bg-"]),
+[data-theme="dark"] .bg-white:not([class*="dark:bg-"]):not(.splash):not(.splash *) {
+  background-color: #0e1e2b;
+}
+[data-theme="dark"] .bg-white\/95:not([class*="dark:bg-"]),
+[data-theme="dark"] .bg-white\/90:not([class*="dark:bg-"]),
+[data-theme="dark"] .bg-white\/85:not([class*="dark:bg-"]) {
+  background-color: rgba(14, 30, 43, 0.92);
+}
+[data-theme="dark"] .bg-slate-50:not([class*="dark:bg-"]) {
+  background-color: #0b1823;
+}
+[data-theme="dark"] .bg-slate-100:not([class*="dark:bg-"]) {
+  background-color: #132737;
+}
+[data-theme="dark"] .bg-slate-200:not([class*="dark:bg-"]) {
+  background-color: #1c3548;
+}
+[data-theme="dark"] .bg-teal-50:not([class*="dark:bg-"]),
+[data-theme="dark"] .bg-teal-50\/70:not([class*="dark:bg-"]),
+[data-theme="dark"] .bg-teal-50\/60:not([class*="dark:bg-"]) {
+  background-color: rgba(13, 148, 136, 0.16);
+}
+[data-theme="dark"] .bg-emerald-50:not([class*="dark:bg-"]) {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+[data-theme="dark"] .bg-amber-50:not([class*="dark:bg-"]) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+[data-theme="dark"] .bg-red-50:not([class*="dark:bg-"]) {
+  background-color: rgba(239, 68, 68, 0.15);
+}
+[data-theme="dark"] .bg-purple-50:not([class*="dark:bg-"]) {
+  background-color: rgba(168, 85, 247, 0.16);
+}
+[data-theme="dark"] .bg-indigo-50:not([class*="dark:bg-"]) {
+  background-color: rgba(99, 102, 241, 0.16);
+}
+[data-theme="dark"] .bg-sky-50:not([class*="dark:bg-"]) {
+  background-color: rgba(14, 165, 233, 0.15);
+}
+
+[data-theme="dark"] .text-slate-900:not([class*="dark:text-"]) {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .text-slate-800:not([class*="dark:text-"]) {
+  color: #e2e8f0;
+}
+[data-theme="dark"] .text-slate-700:not([class*="dark:text-"]) {
+  color: #cbd5e1;
+}
+[data-theme="dark"] .text-slate-600:not([class*="dark:text-"]) {
+  color: #94a3b8;
+}
+[data-theme="dark"] .text-slate-500:not([class*="dark:text-"]) {
+  color: #88a0b5;
+}
+[data-theme="dark"] .text-teal-900:not([class*="dark:text-"]),
+[data-theme="dark"] .text-teal-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-teal-700:not([class*="dark:text-"]) {
+  color: #5eead4;
+}
+[data-theme="dark"] .text-emerald-900:not([class*="dark:text-"]),
+[data-theme="dark"] .text-emerald-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-emerald-700:not([class*="dark:text-"]) {
+  color: #6ee7b7;
+}
+[data-theme="dark"] .text-amber-900:not([class*="dark:text-"]),
+[data-theme="dark"] .text-amber-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-amber-700:not([class*="dark:text-"]) {
+  color: #fcd34d;
+}
+[data-theme="dark"] .text-red-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-red-700:not([class*="dark:text-"]) {
+  color: #fca5a5;
+}
+[data-theme="dark"] .text-purple-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-purple-700:not([class*="dark:text-"]) {
+  color: #d8b4fe;
+}
+[data-theme="dark"] .text-indigo-800:not([class*="dark:text-"]),
+[data-theme="dark"] .text-indigo-700:not([class*="dark:text-"]) {
+  color: #a5b4fc;
+}
+
+[data-theme="dark"] .border-slate-200:not([class*="dark:border-"]) {
+  border-color: rgba(148, 163, 184, 0.2);
+}
+[data-theme="dark"] .border-slate-300:not([class*="dark:border-"]) {
+  border-color: rgba(148, 163, 184, 0.28);
+}
+[data-theme="dark"] .border-slate-100:not([class*="dark:border-"]) {
+  border-color: rgba(148, 163, 184, 0.14);
+}
+[data-theme="dark"] .border-teal-200:not([class*="dark:border-"]) {
+  border-color: rgba(45, 212, 191, 0.28);
+}
+[data-theme="dark"] .border-emerald-200:not([class*="dark:border-"]) {
+  border-color: rgba(52, 211, 153, 0.28);
+}
+[data-theme="dark"] .border-amber-200:not([class*="dark:border-"]) {
+  border-color: rgba(251, 191, 36, 0.28);
+}
+[data-theme="dark"] .border-red-200:not([class*="dark:border-"]) {
+  border-color: rgba(248, 113, 113, 0.3);
+}
+[data-theme="dark"] .border-purple-200:not([class*="dark:border-"]) {
+  border-color: rgba(192, 132, 252, 0.28);
+}
+[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+[data-theme="dark"] .hover\:bg-slate-50:not([class*="dark:hover:bg-"]):hover {
+  background-color: rgba(30, 58, 79, 0.55);
+}
+[data-theme="dark"] .hover\:bg-slate-100:not([class*="dark:hover:bg-"]):hover {
+  background-color: rgba(30, 58, 79, 0.72);
+}
+[data-theme="dark"] .hover\:bg-teal-50:not([class*="dark:hover:bg-"]):hover {
+  background-color: rgba(13, 148, 136, 0.22);
+}
+[data-theme="dark"] .hover\:bg-red-50:not([class*="dark:hover:bg-"]):hover {
+  background-color: rgba(239, 68, 68, 0.22);
+}
+[data-theme="dark"] .hover\:bg-amber-50:not([class*="dark:hover:bg-"]):hover {
+  background-color: rgba(245, 158, 11, 0.2);
+}
+[data-theme="dark"] .placeholder\:text-slate-400::placeholder,
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #64748b;
+}
+
 @keyframes ambientPulseBreathe {
   0%,
   100% {
