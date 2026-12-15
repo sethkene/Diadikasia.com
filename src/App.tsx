@@ -46,6 +46,7 @@ import {
 import type {
   AuthMode,
   ChatMessage,
+  ChatReactionEmoji,
   ChatReplyRef,
   CommentItem,
   ContributeForm,
@@ -177,12 +178,16 @@ import {
 } from './services/friends';
 import {
   acceptStudyInviteInSupabase,
+  deleteChatMessageInSupabase,
+  editChatMessageInSupabase,
   fetchAllChatsFromSupabase,
   fetchConversationMessagesFromSupabase,
   mapChatRowToMessage,
   markConversationAsReadInSupabase,
+  markMessagesAsDeliveredInSupabase,
   sendChatMessageInSupabase,
   subscribeToChatMessages,
+  toggleChatMessageReactionInSupabase,
 } from './services/chat';
 import {
   fetchNotificationsFromSupabase,
@@ -729,6 +734,7 @@ export default function App() {
           syncChatIdsIntoRef(res.chats);
           setChats(res.chats);
           setUnreadCounts(res.unreadCounts);
+          void markMessagesAsDeliveredInSupabase(activeUserId);
         }
       } finally {
         if (showSpinner) setChatsLoading(false);
@@ -1057,6 +1063,7 @@ export default function App() {
           syncChatIdsIntoRef(chatsRes.chats);
           setChats(chatsRes.chats);
           setUnreadCounts(chatsRes.unreadCounts);
+          void markMessagesAsDeliveredInSupabase(activeUser.id);
         }
 
         if (discoverRes.error) {
@@ -1677,7 +1684,7 @@ export default function App() {
             void markConversationAsReadInSupabase(
               currentUserId,
               otherUserId,
-            ).then(({ updatedIds, readAt }) => {
+            ).then(({ updatedIds, readAt, deliveredAt }) => {
               if (updatedIds.length > 0 && readAt) {
                 const updatedSet = new Set(updatedIds);
                 setChats((prev) => {
@@ -1686,17 +1693,26 @@ export default function App() {
                   return {
                     ...prev,
                     [friend.name]: list.map((m) =>
-                      m.id && updatedSet.has(m.id) ? { ...m, readAt } : m,
+                      m.id && updatedSet.has(m.id)
+                        ? {
+                            ...m,
+                            deliveredAt: m.deliveredAt || deliveredAt || readAt,
+                            readAt,
+                          }
+                        : m,
                     ),
                   };
                 });
               }
             });
-          } else if (!alreadySeen) {
-            setUnreadCounts((prev) => ({
-              ...prev,
-              [friend.name]: (prev[friend.name] || 0) + 1,
-            }));
+          } else {
+            void markMessagesAsDeliveredInSupabase(currentUserId, otherUserId);
+            if (!alreadySeen && !row.deleted_at) {
+              setUnreadCounts((prev) => ({
+                ...prev,
+                [friend.name]: (prev[friend.name] || 0) + 1,
+              }));
+            }
           }
         }
       },
@@ -1713,14 +1729,51 @@ export default function App() {
           const nextList = list.map((m) => {
             if (m.id !== row.id) return m;
             changed = true;
-            const updated: ChatMessage = {
+            const nextDeliveredAt =
+              row.delivered_at ??
+              m.deliveredAt ??
+              (row.read_at ? row.read_at : null);
+            const nextDeletedAt = row.deleted_at ?? m.deletedAt ?? null;
+            const nextEditedAt = row.edited_at ?? m.editedAt ?? null;
+            const nextEditCount =
+              typeof row.edit_count === 'number'
+                ? row.edit_count
+                : m.editCount ?? 0;
+
+            const baseUpdated = {
               ...m,
+              deliveredAt: nextDeliveredAt,
               readAt: row.read_at,
+              editedAt: nextEditedAt,
+              editCount: nextEditCount,
+              deletedAt: nextDeletedAt,
+              ...(nextDeletedAt ? { reactions: [] } : {}),
             };
-            if (updated.type === 'invite' && row.invite_status) {
-              return { ...updated, status: row.invite_status };
+
+            if (baseUpdated.type === 'text') {
+              if (nextDeletedAt) {
+                return {
+                  ...baseUpdated,
+                  text: '',
+                  replyTo: undefined,
+                };
+              }
+              return {
+                ...baseUpdated,
+                text:
+                  typeof row.body === 'string' ? row.body : baseUpdated.text,
+              };
             }
-            return updated;
+
+            if (baseUpdated.type === 'invite') {
+              return {
+                ...baseUpdated,
+                ...(nextDeletedAt ? { note: '' } : {}),
+                ...(row.invite_status ? { status: row.invite_status } : {}),
+              };
+            }
+
+            return baseUpdated;
           });
           if (!changed) return prev;
           return {
@@ -1733,14 +1786,51 @@ export default function App() {
           const currentList = chatsRef.current[friend.name] || [];
           const nextUnread = currentList.filter((m) => {
             if (m.me) return false;
-            if (m.id === row.id) return !row.read_at;
-            return !m.readAt;
+            if (m.id === row.id) return !row.read_at && !row.deleted_at;
+            return !m.readAt && !m.deletedAt;
           }).length;
           setUnreadCounts((uPrev) => ({
             ...uPrev,
             [friend.name]: nextUnread,
           }));
         }
+      },
+      onReactionChange: (event) => {
+        setChats((prev) => {
+          let touched = false;
+          const nextChats: Record<string, ChatMessage[]> = { ...prev };
+
+          for (const [friendName, list] of Object.entries(prev)) {
+            const idx = list.findIndex((m) => m.id === event.messageId);
+            if (idx === -1) continue;
+
+            touched = true;
+            const target = list[idx];
+            const existing = target.reactions || [];
+            const filtered = existing.filter((r) => r.userId !== event.userId);
+            const nextReactions =
+              event.eventType === 'DELETE' || !event.emoji
+                ? filtered
+                : [
+                    ...filtered,
+                    {
+                      userId: event.userId,
+                      emoji: event.emoji,
+                      createdAt: event.createdAt,
+                    },
+                  ];
+
+            const nextList = [...list];
+            nextList[idx] = {
+              ...target,
+              reactions: nextReactions,
+            };
+            nextChats[friendName] = nextList;
+            break;
+          }
+
+          return touched ? nextChats : prev;
+        });
       },
     });
   }, [screen, user.id, refreshFriendshipsState]);
@@ -4332,10 +4422,8 @@ export default function App() {
       }
     }
 
-    const { updatedIds, readAt } = await markConversationAsReadInSupabase(
-      user.id,
-      friend.id,
-    );
+    const { updatedIds, readAt, deliveredAt } =
+      await markConversationAsReadInSupabase(user.id, friend.id);
     if (updatedIds.length > 0 && readAt) {
       const updatedSet = new Set(updatedIds);
       setChats((prev) => {
@@ -4344,7 +4432,13 @@ export default function App() {
         return {
           ...prev,
           [friendName]: list.map((m) =>
-            m.id && updatedSet.has(m.id) ? { ...m, readAt } : m,
+            m.id && updatedSet.has(m.id)
+              ? {
+                  ...m,
+                  deliveredAt: m.deliveredAt || deliveredAt || readAt,
+                  readAt,
+                }
+              : m,
           ),
         };
       });
@@ -4459,6 +4553,243 @@ export default function App() {
       return true;
     } finally {
       setChatSending(false);
+    }
+  };
+
+  const handleEditChatMessage = async (
+    friendName: string,
+    messageId: number,
+    nextText: string,
+  ): Promise<boolean> => {
+    const trimmed = nextText.trim();
+    if (!trimmed) {
+      showToast('Edited message cannot be empty.');
+      return false;
+    }
+
+    const currentList = chatsRef.current[friendName] || [];
+    const original = currentList.find((m) => m.id === messageId);
+    if (!original || !original.me || original.type !== 'text' || original.deletedAt) {
+      return false;
+    }
+
+    const optimisticEditedAt = new Date().toISOString();
+    const optimisticEditCount = (original.editCount || 0) + 1;
+
+    setChats((prev) => {
+      const list = prev[friendName];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [friendName]: list.map((m) =>
+          m.id === messageId && m.type === 'text'
+            ? {
+                ...m,
+                text: trimmed,
+                editedAt: optimisticEditedAt,
+                editCount: optimisticEditCount,
+              }
+            : m,
+        ),
+      };
+    });
+
+    if (!isSupabaseConfigured) {
+      showToast('Message updated.');
+      return true;
+    }
+
+    if (!user.id) {
+      showToast('Please sign in to edit messages.');
+      return false;
+    }
+
+    const res = await editChatMessageInSupabase(messageId, user.id, trimmed);
+    if (res.error) {
+      setChats((prev) => {
+        const list = prev[friendName];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [friendName]: list.map((m) => (m.id === messageId ? original : m)),
+        };
+      });
+      showToast(res.error);
+      return false;
+    }
+
+    setChats((prev) => {
+      const list = prev[friendName];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [friendName]: list.map((m) =>
+          m.id === messageId && m.type === 'text'
+            ? {
+                ...m,
+                text: res.text ?? trimmed,
+                editedAt: res.editedAt ?? optimisticEditedAt,
+                editCount: res.editCount ?? optimisticEditCount,
+              }
+            : m,
+        ),
+      };
+    });
+    return true;
+  };
+
+  const handleDeleteChatMessage = async (
+    friendName: string,
+    messageId: number,
+  ): Promise<boolean> => {
+    const currentList = chatsRef.current[friendName] || [];
+    const original = currentList.find((m) => m.id === messageId);
+    if (!original || !original.me || original.deletedAt) {
+      return false;
+    }
+
+    const optimisticDeletedAt = new Date().toISOString();
+    setChats((prev) => {
+      const list = prev[friendName];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [friendName]: list.map((m) => {
+          if (m.id !== messageId) return m;
+          const base = {
+            ...m,
+            deletedAt: optimisticDeletedAt,
+            reactions: [],
+          };
+          if (base.type === 'text') {
+            return { ...base, text: '', replyTo: undefined };
+          }
+          if (base.type === 'invite') {
+            return { ...base, note: '' };
+          }
+          return base;
+        }),
+      };
+    });
+
+    if (!isSupabaseConfigured) {
+      showToast('Message deleted.');
+      return true;
+    }
+
+    if (!user.id) {
+      showToast('Please sign in to delete messages.');
+      return false;
+    }
+
+    const res = await deleteChatMessageInSupabase(messageId, user.id);
+    if (res.error) {
+      setChats((prev) => {
+        const list = prev[friendName];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [friendName]: list.map((m) => (m.id === messageId ? original : m)),
+        };
+      });
+      showToast(res.error);
+      return false;
+    }
+
+    if (res.deletedAt) {
+      setChats((prev) => {
+        const list = prev[friendName];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [friendName]: list.map((m) =>
+            m.id === messageId ? { ...m, deletedAt: res.deletedAt } : m,
+          ),
+        };
+      });
+    }
+    return true;
+  };
+
+  const handleToggleChatReaction = async (
+    friendName: string,
+    messageId: number,
+    emoji: ChatReactionEmoji,
+  ): Promise<boolean> => {
+    const actorId = user.id || 'local-user';
+    const currentList = chatsRef.current[friendName] || [];
+    const original = currentList.find((m) => m.id === messageId);
+    if (!original || original.deletedAt) return false;
+
+    const prevReactions = original.reactions || [];
+    const currentUserEmoji =
+      prevReactions.find((r) => r.userId === actorId)?.emoji ?? null;
+    const nextEmoji = currentUserEmoji === emoji ? null : emoji;
+    const withoutMine = prevReactions.filter((r) => r.userId !== actorId);
+    const optimisticReactions = nextEmoji
+      ? [
+          ...withoutMine,
+          {
+            userId: actorId,
+            emoji: nextEmoji,
+            createdAt: new Date().toISOString(),
+          },
+        ]
+      : withoutMine;
+
+    setChats((prev) => {
+      const list = prev[friendName];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [friendName]: list.map((m) =>
+          m.id === messageId ? { ...m, reactions: optimisticReactions } : m,
+        ),
+      };
+    });
+
+    if (!isSupabaseConfigured) {
+      return true;
+    }
+
+    if (!user.id) {
+      showToast('Please sign in to react to messages.');
+      return false;
+    }
+
+    const res = await toggleChatMessageReactionInSupabase(
+      messageId,
+      user.id,
+      emoji,
+      currentUserEmoji,
+    );
+    if (res.error) {
+      setChats((prev) => {
+        const list = prev[friendName];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [friendName]: list.map((m) =>
+            m.id === messageId ? { ...m, reactions: prevReactions } : m,
+          ),
+        };
+      });
+      showToast(res.error);
+      return false;
+    }
+
+    return true;
+  };
+
+  const handleCopyMessageText = (text: string) => {
+    if (!text.trim()) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => showToast('Message copied.'))
+        .catch(() => showToast('Unable to copy message on this device.'));
+    } else {
+      showToast('Clipboard copying is unavailable on this browser.');
     }
   };
 
@@ -5541,6 +5872,10 @@ export default function App() {
             onCancelRequest={handleCancelFriendRequest}
             onCopyInviteLink={handleCopyInviteLink}
             onSendMessage={handleSendMessage}
+            onEditMessage={handleEditChatMessage}
+            onDeleteMessage={handleDeleteChatMessage}
+            onToggleReaction={handleToggleChatReaction}
+            onCopyMessageText={handleCopyMessageText}
             onOpenStudyInvite={() => {
               setInviteForm(createDefaultInvite(videos[0]?.id ?? 0));
               setSheet({ kind: 'invite' });

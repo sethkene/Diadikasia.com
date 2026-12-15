@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
+  Check,
   Link2,
+  MoreHorizontal,
+  Pencil,
   Reply,
   Send,
   UserPlus,
@@ -10,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   ChatMessage,
+  ChatReactionEmoji,
   ChatReplyRef,
   Friend,
   FriendRequestItem,
@@ -18,16 +22,28 @@ import type {
   ReelPost,
 } from '../types';
 import { triggerHaptic } from '../utils/native';
+import {
+  ChatMessageActionSheet,
+  DeliveryPulseIndicator,
+  MessageReactionBar,
+  getDeliveryStage,
+  getEditBadgeInfo,
+  isBeyondQuickEditWindow,
+} from './ChatMessageWidgets';
 import { UserAvatar } from './UserAvatar';
 
 const SWIPE_LOCK_PX = 8;
 const SWIPE_TRIGGER_PX = 52;
 const SWIPE_MAX_PX = 76;
+const LONG_PRESS_MS = 420;
+const LONG_PRESS_CANCEL_PX = 10;
 
 interface SwipeableMessageRowProps {
   isMe: boolean;
   highlighted: boolean;
+  disableSwipe?: boolean;
   onReply: () => void;
+  onOpenActions: () => void;
   rowRef?: (el: HTMLDivElement | null) => void;
   children: React.ReactNode;
 }
@@ -35,37 +51,72 @@ interface SwipeableMessageRowProps {
 const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
   isMe,
   highlighted,
+  disableSwipe = false,
   onReply,
+  onOpenActions,
   rowRef,
   children,
 }) => {
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [isPressing, setIsPressing] = useState(false);
+  const longPressTimerRef = useRef<number | null>(null);
   const gestureRef = useRef<{
     pointerId: number | null;
     startX: number;
     startY: number;
     axis: 'none' | 'x' | 'y';
     triggered: boolean;
+    longPressFired: boolean;
   }>({
     pointerId: null,
     startX: 0,
     startY: 0,
     axis: 'none',
     triggered: false,
+    longPressFired: false,
   });
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+    };
+  }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, input, textarea')) return;
+
+    clearLongPressTimer();
     gestureRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       axis: 'none',
       triggered: false,
+      longPressFired: false,
     };
+    setIsPressing(true);
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      const g = gestureRef.current;
+      if (g.pointerId === null || g.axis !== 'none') return;
+      g.longPressFired = true;
+      setIsPressing(false);
+      setIsDragging(false);
+      setDragX(0);
+      void triggerHaptic('medium');
+      onOpenActions();
+    }, LONG_PRESS_MS);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -74,6 +125,13 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
 
+    if (Math.hypot(dx, dy) > LONG_PRESS_CANCEL_PX) {
+      clearLongPressTimer();
+      setIsPressing(false);
+    }
+
+    if (g.longPressFired || disableSwipe) return;
+
     if (g.axis === 'none') {
       if (Math.abs(dy) > SWIPE_LOCK_PX && Math.abs(dy) >= Math.abs(dx)) {
         g.axis = 'y';
@@ -81,6 +139,8 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
       }
       if (dx > SWIPE_LOCK_PX && dx > Math.abs(dy)) {
         g.axis = 'x';
+        clearLongPressTimer();
+        setIsPressing(false);
         setIsDragging(true);
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -114,10 +174,13 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
   const finishGesture = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gestureRef.current;
     if (g.pointerId !== e.pointerId) return;
-    const shouldReply = g.triggered;
+    clearLongPressTimer();
+    const shouldReply = g.triggered && !g.longPressFired && !disableSwipe;
     g.pointerId = null;
     g.axis = 'none';
     g.triggered = false;
+    g.longPressFired = false;
+    setIsPressing(false);
     setIsDragging(false);
     setDragX(0);
     if (shouldReply) {
@@ -135,27 +198,37 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishGesture}
       onPointerCancel={finishGesture}
-      className={`group/msg relative w-full touch-pan-y select-none sm:select-auto rounded-2xl transition-colors duration-300 ${
-        highlighted ? 'bg-teal-100/75 -mx-2 px-2 py-1' : ''
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('a, input, textarea')) return;
+        e.preventDefault();
+        clearLongPressTimer();
+        setIsPressing(false);
+        onOpenActions();
+      }}
+      className={`group/msg relative w-full touch-pan-y select-none sm:select-auto [-webkit-touch-callout:none] rounded-2xl transition-colors duration-300 ${
+        highlighted ? 'bg-teal-100/75 dark:bg-teal-400/20 -mx-2 px-2 py-1' : ''
       }`}
     >
       {/* Left swipe-reveal reply indicator */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-150 ${
-          reachedThreshold
-            ? 'bg-teal-600 text-white shadow-sm'
-            : 'bg-slate-200/90 text-slate-600'
-        }`}
-        style={{
-          opacity: dragX > 4 ? Math.min(1, dragX / 32) : 0,
-          transform: `translateY(-50%) scale(${
-            reachedThreshold ? 1.08 : 0.65 + 0.35 * progress
-          })`,
-        }}
-      >
-        <Reply className="w-4 h-4" />
-      </div>
+      {!disableSwipe && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-150 ${
+            reachedThreshold
+              ? 'bg-teal-600 text-white shadow-sm'
+              : 'bg-slate-200/90 dark:bg-slate-700/90 text-slate-600 dark:text-slate-200'
+          }`}
+          style={{
+            opacity: dragX > 4 ? Math.min(1, dragX / 32) : 0,
+            transform: `translateY(-50%) scale(${
+              reachedThreshold ? 1.08 : 0.65 + 0.35 * progress
+            })`,
+          }}
+        >
+          <Reply className="w-4 h-4" />
+        </div>
+      )}
 
       {/* Sliding row content */}
       <div
@@ -163,7 +236,12 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
           isMe ? 'flex-row-reverse justify-start' : 'flex-row justify-start'
         }`}
         style={{
-          transform: dragX > 0 ? `translateX(${dragX}px)` : undefined,
+          transform:
+            dragX > 0
+              ? `translateX(${dragX}px)`
+              : isPressing
+              ? 'scale(0.985)'
+              : undefined,
           transition: isDragging
             ? 'none'
             : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -171,15 +249,28 @@ const SwipeableMessageRow: React.FC<SwipeableMessageRowProps> = ({
       >
         {children}
 
-        <button
-          type="button"
-          onClick={onReply}
-          aria-label="Reply to message"
-          title="Reply (or swipe right)"
-          className="w-8 h-8 rounded-full bg-white/95 border border-slate-200 text-slate-500 hover:text-teal-700 hover:border-teal-300 flex items-center justify-center shrink-0 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus:opacity-100 transition-opacity shadow-2xs"
-        >
-          <Reply className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 transition-opacity">
+          {!disableSwipe && (
+            <button
+              type="button"
+              onClick={onReply}
+              aria-label="Reply to message"
+              title="Reply (or swipe right)"
+              className="w-8 h-8 rounded-full bg-white/95 dark:bg-[#102636] border border-slate-200 dark:border-teal-300/20 text-slate-500 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-200 hover:border-teal-300 flex items-center justify-center shadow-2xs"
+            >
+              <Reply className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenActions}
+            aria-label="Message actions"
+            title="Message actions (or long press)"
+            className="w-8 h-8 rounded-full bg-white/95 dark:bg-[#102636] border border-slate-200 dark:border-teal-300/20 text-slate-500 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-200 hover:border-teal-300 flex items-center justify-center shadow-2xs"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -241,6 +332,21 @@ interface FriendsViewProps {
     text: string,
     replyTo?: ChatReplyRef,
   ) => Promise<boolean> | boolean | void;
+  onEditMessage?: (
+    friendName: string,
+    messageId: number,
+    nextText: string,
+  ) => Promise<boolean> | boolean | void;
+  onDeleteMessage?: (
+    friendName: string,
+    messageId: number,
+  ) => Promise<boolean> | boolean | void;
+  onToggleReaction?: (
+    friendName: string,
+    messageId: number,
+    emoji: ChatReactionEmoji,
+  ) => Promise<boolean> | boolean | void;
+  onCopyMessageText?: (text: string) => void;
   onOpenStudyInvite: () => void;
   onSendReminder: (friendName: string, messageIndex: number) => void;
   onOpenProfile: (name: string, authorId?: string) => void;
@@ -280,6 +386,10 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onCancelRequest,
   onCopyInviteLink,
   onSendMessage,
+  onEditMessage,
+  onDeleteMessage,
+  onToggleReaction,
+  onCopyMessageText,
   onOpenStudyInvite,
   onSendReminder,
   onOpenProfile,
@@ -290,6 +400,15 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [friendQuery, setFriendQuery] = useState('');
   const [draftMsg, setDraftMsg] = useState('');
   const [replyTarget, setReplyTarget] = useState<ChatReplyRef | null>(null);
+  const [editingTarget, setEditingTarget] = useState<{
+    messageId: number;
+    originalText: string;
+    createdAt?: string;
+  } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [actionSheetMsgKey, setActionSheetMsgKey] = useState<string | null>(
+    null,
+  );
   const [highlightedMsgKey, setHighlightedMsgKey] = useState<string | null>(
     null,
   );
@@ -368,13 +487,26 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const activeMessages = activeChat ? chats[activeChat] || [] : [];
   const lastOutgoingIdx = (() => {
     for (let i = activeMessages.length - 1; i >= 0; i -= 1) {
-      if (activeMessages[i]?.me) return i;
+      if (activeMessages[i]?.me && !activeMessages[i]?.deletedAt) return i;
     }
     return -1;
   })();
 
+  const actionSheetMsg = useMemo(() => {
+    if (!actionSheetMsgKey) return null;
+    for (let i = 0; i < activeMessages.length; i += 1) {
+      const m = activeMessages[i];
+      if (String(m.id ?? i) === actionSheetMsgKey) {
+        return m;
+      }
+    }
+    return null;
+  }, [actionSheetMsgKey, activeMessages]);
+
   useEffect(() => {
     setReplyTarget(null);
+    setEditingTarget(null);
+    setActionSheetMsgKey(null);
     setHighlightedMsgKey(null);
   }, [activeChat]);
 
@@ -408,22 +540,28 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     });
   };
 
-  const buildReplyRef = (m: ChatMessage, friend: Friend): ChatReplyRef => {
-    const senderName = m.me ? currentUserName || 'You' : friend.name;
-    let preview = '';
-    if (m.type === 'text') {
-      preview = m.text;
-    } else if (m.type === 'post') {
+  const getMessagePreviewText = (m: ChatMessage): string => {
+    if (m.deletedAt) return 'This message was deleted';
+    if (m.type === 'text') return m.text;
+    if (m.type === 'post') {
       const post = posts.find((p) => p.id === m.pid);
-      preview = `Shared reel: ${
+      return `Shared reel: ${
         post?.caption || (post?.kind === 'practice' ? 'Practice result' : 'Reel')
       }`;
-    } else if (m.type === 'invite') {
+    }
+    if (m.type === 'invite') {
       const video = videos.find((v) => v.id === m.vid);
-      preview = `Study invite: ${video?.title || 'Procedure study'}${
+      return `Study invite: ${video?.title || 'Procedure study'}${
         m.when ? ` · ${m.when}` : ''
       }`;
     }
+    const video = videos.find((v) => v.id === m.vid);
+    return `Reminder: ${video?.title || 'Procedure study'}`;
+  };
+
+  const buildReplyRef = (m: ChatMessage, friend: Friend): ChatReplyRef => {
+    const senderName = m.me ? currentUserName || 'You' : friend.name;
+    const preview = getMessagePreviewText(m);
     return {
       messageId: m.id,
       senderId: m.senderId ?? (m.me ? currentUserId : friend.id),
@@ -450,8 +588,29 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   };
 
   const handleStartReply = (m: ChatMessage, friend: Friend) => {
+    if (m.deletedAt) return;
+    setEditingTarget(null);
     setReplyTarget(buildReplyRef(m, friend));
     focusVisibleComposer();
+  };
+
+  const handleStartEdit = (m: ChatMessage) => {
+    if (!m.me || m.type !== 'text' || m.deletedAt || typeof m.id !== 'number') {
+      return;
+    }
+    setReplyTarget(null);
+    setEditingTarget({
+      messageId: m.id,
+      originalText: m.text,
+      createdAt: m.createdAt,
+    });
+    setDraftMsg(m.text);
+    focusVisibleComposer();
+  };
+
+  const handleCancelEdit = () => {
+    setEditingTarget(null);
+    setDraftMsg('');
   };
 
   const handleJumpToQuotedMessage = (
@@ -473,6 +632,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       const idx = activeMessages.findIndex(
         (item) =>
           item.type === 'text' &&
+          !item.deletedAt &&
           item.text.replace(/\s+/g, ' ').trim().toLowerCase() === normalized,
       );
       if (idx >= 0) {
@@ -497,7 +657,38 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = draftMsg.trim();
-    if (!activeChat || !trimmed || chatSending) return;
+    if (!activeChat || !trimmed) return;
+
+    if (editingTarget) {
+      if (savingEdit) return;
+      if (trimmed === editingTarget.originalText.trim()) {
+        setEditingTarget(null);
+        setDraftMsg('');
+        return;
+      }
+      if (!onEditMessage) {
+        setEditingTarget(null);
+        setDraftMsg('');
+        return;
+      }
+      setSavingEdit(true);
+      try {
+        const result = await onEditMessage(
+          activeChat,
+          editingTarget.messageId,
+          trimmed,
+        );
+        if (result !== false) {
+          setEditingTarget(null);
+          setDraftMsg('');
+        }
+      } finally {
+        setSavingEdit(false);
+      }
+      return;
+    }
+
+    if (chatSending) return;
     const attachedReply = replyTarget || undefined;
     const result = await onSendMessage(activeChat, trimmed, attachedReply);
     if (result !== false) {
@@ -512,21 +703,38 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     lightTone: boolean,
   ) => {
     const timeLabel = formatMessageTime(m.createdAt);
-    const seenLabel =
-      isLastOutgoing && m.me && m.id !== undefined
-        ? m.readAt
-          ? 'Seen'
-          : 'Sent'
-        : '';
-    if (!timeLabel && !seenLabel) return null;
+    const editBadge = getEditBadgeInfo(m);
+    const showDelivery = Boolean(m.me && m.id !== undefined && !m.deletedAt);
+    if (!timeLabel && !editBadge && !showDelivery) return null;
+
     return (
       <div
         className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] ${
-          lightTone ? 'text-teal-100' : 'text-slate-400'
+          lightTone ? 'text-teal-100' : 'text-slate-400 dark:text-slate-400'
         }`}
       >
-        {timeLabel && <span>{timeLabel}</span>}
-        {seenLabel && <span className="font-semibold">{seenLabel}</span>}
+        {editBadge && (
+          <span
+            title={editBadge.tooltip}
+            className={
+              editBadge.isLateEdit
+                ? lightTone
+                  ? 'font-semibold text-amber-200'
+                  : 'font-semibold text-teal-700 dark:text-teal-300'
+                : 'italic opacity-85'
+            }
+          >
+            {editBadge.label}
+          </span>
+        )}
+        {timeLabel && <span className="tabular-nums">{timeLabel}</span>}
+        {showDelivery && (
+          <DeliveryPulseIndicator
+            stage={getDeliveryStage(m)}
+            onTealBubble={lightTone}
+            showLabel={isLastOutgoing}
+          />
+        )}
       </div>
     );
   };
@@ -555,7 +763,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       return (
         <div
           key={msgKey}
-          className="text-xs text-slate-500 text-center my-2 px-3"
+          className="text-xs text-slate-500 dark:text-slate-400 text-center my-2 px-3"
         >
           <span>
             {m.me ? 'Reminder sent' : `${friend.name.split(' ')[0]} sent a reminder`} for “
@@ -563,13 +771,48 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             {!friend.online && m.me && ' They will get it as a notification.'}
           </span>
           {timeLabel && (
-            <span className="ml-1.5 text-[10px] text-slate-400">
+            <span className="ml-1.5 text-[10px] text-slate-400 tabular-nums">
               {timeLabel}
             </span>
           )}
         </div>
       );
     }
+
+    if (m.deletedAt) {
+      return (
+        <SwipeableMessageRow
+          key={msgKey}
+          isMe={m.me}
+          highlighted={isHighlighted}
+          disableSwipe
+          rowRef={registerRowRef}
+          onReply={() => {}}
+          onOpenActions={() => setActionSheetMsgKey(msgKey)}
+        >
+          <div className="max-w-[80%] w-fit px-3.5 py-2 rounded-2xl border border-dashed border-teal-900/15 dark:border-teal-300/20 bg-white/70 dark:bg-[#0e2230]/80 text-xs italic text-slate-500 dark:text-slate-400">
+            <div>This message was deleted</div>
+            {renderMessageMeta(m, false, false)}
+          </div>
+        </SwipeableMessageRow>
+      );
+    }
+
+    const renderReactions = () =>
+      m.reactions &&
+      m.reactions.length > 0 &&
+      m.id !== undefined &&
+      onToggleReaction ? (
+        <MessageReactionBar
+          reactions={m.reactions}
+          currentUserId={currentUserId}
+          alignRight={m.me}
+          onToggleReaction={(emoji) => {
+            void triggerHaptic('light');
+            void onToggleReaction(friend.name, m.id!, emoji);
+          }}
+        />
+      ) : null;
 
     if (m.type === 'text') {
       const replyAuthor = m.replyTo
@@ -583,45 +826,53 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           highlighted={isHighlighted}
           rowRef={registerRowRef}
           onReply={() => handleStartReply(m, friend)}
+          onOpenActions={() => setActionSheetMsgKey(msgKey)}
         >
           <div
-            className={`max-w-[82%] w-fit px-3.5 py-2.5 rounded-2xl text-sm ${
-              m.me
-                ? 'bg-teal-600 text-white rounded-br-xs'
-                : 'bg-white/95 dark:bg-[#122b3d] border border-teal-900/10 dark:border-teal-300/15 text-slate-900 dark:text-slate-100 rounded-bl-xs'
+            className={`max-w-[82%] flex flex-col ${
+              m.me ? 'items-end' : 'items-start'
             }`}
           >
-            {m.replyTo && (
-              <button
-                type="button"
-                onClick={() =>
-                  handleJumpToQuotedMessage(m.replyTo!, isMobileOverlay)
-                }
-                className={`w-full text-left rounded-xl px-2.5 py-1.5 mb-2 transition-colors border ${
-                  m.me
-                    ? 'bg-teal-700/55 hover:bg-teal-700/75 border-white/15 text-teal-50'
-                    : 'bg-teal-50/75 dark:bg-[#0b1d2a] hover:bg-teal-100/70 dark:hover:bg-[#153145] border-teal-900/10 dark:border-teal-300/15 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <div
-                  className={`flex items-center gap-1 text-[11px] font-bold truncate ${
-                    m.me ? 'text-teal-100' : 'text-teal-700 dark:text-teal-300'
+            <div
+              className={`w-fit px-3.5 py-2.5 rounded-2xl text-sm ${
+                m.me
+                  ? 'bg-teal-600 text-white rounded-br-xs'
+                  : 'bg-white/95 dark:bg-[#122b3d] border border-teal-900/10 dark:border-teal-300/15 text-slate-900 dark:text-slate-100 rounded-bl-xs'
+              }`}
+            >
+              {m.replyTo && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleJumpToQuotedMessage(m.replyTo!, isMobileOverlay)
+                  }
+                  className={`w-full text-left rounded-xl px-2.5 py-1.5 mb-2 transition-colors border ${
+                    m.me
+                      ? 'bg-teal-700/55 hover:bg-teal-700/75 border-white/15 text-teal-50'
+                      : 'bg-teal-50/75 dark:bg-[#0b1d2a] hover:bg-teal-100/70 dark:hover:bg-[#153145] border-teal-900/10 dark:border-teal-300/15 text-slate-700 dark:text-slate-200'
                   }`}
                 >
-                  <Reply className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{replyAuthor}</span>
-                </div>
-                <div
-                  className={`text-xs line-clamp-2 mt-0.5 break-words ${
-                    m.me ? 'text-white/90' : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {m.replyTo.text}
-                </div>
-              </button>
-            )}
-            <div className="whitespace-pre-wrap break-words">{m.text}</div>
-            {renderMessageMeta(m, isLastOutgoing, m.me)}
+                  <div
+                    className={`flex items-center gap-1 text-[11px] font-bold truncate ${
+                      m.me ? 'text-teal-100' : 'text-teal-700 dark:text-teal-300'
+                    }`}
+                  >
+                    <Reply className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{replyAuthor}</span>
+                  </div>
+                  <div
+                    className={`text-xs line-clamp-2 mt-0.5 break-words ${
+                      m.me ? 'text-white/90' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {m.replyTo.text}
+                  </div>
+                </button>
+              )}
+              <div className="whitespace-pre-wrap break-words">{m.text}</div>
+              {renderMessageMeta(m, isLastOutgoing, m.me)}
+            </div>
+            {renderReactions()}
           </div>
         </SwipeableMessageRow>
       );
@@ -636,17 +887,29 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           highlighted={isHighlighted}
           rowRef={registerRowRef}
           onReply={() => handleStartReply(m, friend)}
+          onOpenActions={() => setActionSheetMsgKey(msgKey)}
         >
-          <div className="max-w-[85%] w-fit border border-teal-500/60 bg-teal-50 rounded-2xl p-3">
-            <div className="text-xs text-slate-500">Shared a reel</div>
-            <div className="font-semibold text-sm text-slate-900 mt-0.5">
-              {post?.caption ||
-                (post?.kind === 'practice' ? 'Practice result' : 'Reel')}
+          <div
+            className={`max-w-[85%] flex flex-col ${
+              m.me ? 'items-end' : 'items-start'
+            }`}
+          >
+            <div className="w-fit border border-teal-500/60 dark:border-teal-400/35 bg-teal-50 dark:bg-[#11293a] rounded-2xl p-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Shared a reel
+              </div>
+              <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+                {post?.caption ||
+                  (post?.kind === 'practice' ? 'Practice result' : 'Reel')}
+              </div>
+              {post && (
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  by {post.by}
+                </div>
+              )}
+              {renderMessageMeta(m, isLastOutgoing, false)}
             </div>
-            {post && (
-              <div className="text-xs text-slate-500 mt-0.5">by {post.by}</div>
-            )}
-            {renderMessageMeta(m, isLastOutgoing, false)}
+            {renderReactions()}
           </div>
         </SwipeableMessageRow>
       );
@@ -661,55 +924,73 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         highlighted={isHighlighted}
         rowRef={registerRowRef}
         onReply={() => handleStartReply(m, friend)}
+        onOpenActions={() => setActionSheetMsgKey(msgKey)}
       >
-        <div className="max-w-[86%] w-fit border border-teal-500/60 bg-teal-50 rounded-2xl p-3.5">
-          <div className="text-xs font-medium text-teal-800">Study session</div>
-          <div className="font-bold text-sm text-slate-900 mt-0.5">
-            {video?.title || 'Procedure study'}
-          </div>
-          <div className="text-xs text-slate-700 mt-0.5">{m.when}</div>
-          {m.note && <div className="text-xs text-slate-600 mt-1">{m.note}</div>}
-          <div
-            className={`text-xs font-bold mt-2 ${
-              m.status === 'accepted' ? 'text-emerald-700' : 'text-slate-600'
-            }`}
-          >
-            {m.status === 'accepted'
-              ? 'Accepted'
-              : m.me
-              ? `Waiting for ${friend.name.split(' ')[0]}`
-              : 'Invitation for you'}
-          </div>
-          {!m.me && m.status === 'pending' && m.id && onAcceptInvite && (
-            <div className="mt-2">
-              <button
-                type="button"
-                disabled={inviteBusy}
-                onClick={() => onAcceptInvite(friend.name, m.id!)}
-                className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[34px]"
-              >
-                {inviteBusy ? 'Accepting…' : 'Accept invite'}
-              </button>
+        <div
+          className={`max-w-[86%] flex flex-col ${
+            m.me ? 'items-end' : 'items-start'
+          }`}
+        >
+          <div className="w-fit border border-teal-500/60 dark:border-teal-400/35 bg-teal-50 dark:bg-[#11293a] rounded-2xl p-3.5">
+            <div className="text-xs font-medium text-teal-800 dark:text-teal-300">
+              Study session
             </div>
-          )}
-          {m.me && m.status === 'pending' && (
-            <div className="mt-1">
-              <button
-                type="button"
-                onClick={() => onSendReminder(friend.name, idx)}
-                className="text-xs font-semibold text-teal-700 hover:text-teal-800 py-1"
-              >
-                Send a reminder
-              </button>
-              {!friend.online && (
-                <div className="text-[11px] text-slate-500">
-                  They are offline. They will see this as a notification if
-                  notifications are on.
-                </div>
-              )}
+            <div className="font-bold text-sm text-slate-900 dark:text-slate-100 mt-0.5">
+              {video?.title || 'Procedure study'}
             </div>
-          )}
-          {renderMessageMeta(m, isLastOutgoing, false)}
+            <div className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+              {m.when}
+            </div>
+            {m.note && (
+              <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                {m.note}
+              </div>
+            )}
+            <div
+              className={`text-xs font-bold mt-2 ${
+                m.status === 'accepted'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {m.status === 'accepted'
+                ? 'Accepted'
+                : m.me
+                ? `Waiting for ${friend.name.split(' ')[0]}`
+                : 'Invitation for you'}
+            </div>
+            {!m.me && m.status === 'pending' && m.id && onAcceptInvite && (
+              <div className="mt-2">
+                <button
+                  type="button"
+                  disabled={inviteBusy}
+                  onClick={() => onAcceptInvite(friend.name, m.id!)}
+                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[34px]"
+                >
+                  {inviteBusy ? 'Accepting…' : 'Accept invite'}
+                </button>
+              </div>
+            )}
+            {m.me && m.status === 'pending' && (
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => onSendReminder(friend.name, idx)}
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:text-teal-800 py-1"
+                >
+                  Send a reminder
+                </button>
+                {!friend.online && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    They are offline. They will see this as a notification if
+                    notifications are on.
+                  </div>
+                )}
+              </div>
+            )}
+            {renderMessageMeta(m, isLastOutgoing, false)}
+          </div>
+          {renderReactions()}
         </div>
       </SwipeableMessageRow>
     );
@@ -821,7 +1102,34 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         />
       </div>
 
-      {replyTarget && (
+      {editingTarget ? (
+        <div className="bg-white/75 dark:bg-[#0b1d2a]/90 border-t border-teal-900/10 dark:border-teal-300/15 px-3 pt-2.5 pb-1 shrink-0">
+          <div className="social-surface-subtle border rounded-xl px-3 py-2 flex items-center gap-2.5">
+            <Pencil className="w-4 h-4 text-teal-600 dark:text-teal-300 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-teal-700 dark:text-teal-300">
+                <span>Editing message</span>
+                <span className="font-normal text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {isBeyondQuickEditWindow(editingTarget.createdAt)
+                    ? 'Over 5 min · will show edit time'
+                    : 'Within 5 min · will show Edited'}
+                </span>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                {editingTarget.originalText}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleCancelEdit}
+              aria-label="Cancel editing"
+              className="w-8 h-8 rounded-lg hover:bg-teal-900/10 dark:hover:bg-teal-300/15 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 flex items-center justify-center shrink-0 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : replyTarget ? (
         <div className="bg-white/70 dark:bg-[#0b1d2a]/90 border-t border-teal-900/10 dark:border-teal-300/15 px-3 pt-2.5 pb-1 shrink-0">
           <div className="social-surface-subtle border rounded-xl px-3 py-2 flex items-center gap-2.5">
             <Reply className="w-4 h-4 text-teal-600 dark:text-teal-300 shrink-0" />
@@ -843,7 +1151,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             </button>
           </div>
         </div>
-      )}
+      ) : null}
 
       <form
         onSubmit={handleSend}
@@ -855,14 +1163,21 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           value={draftMsg}
           onChange={(e) => setDraftMsg(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && replyTarget) {
-              e.preventDefault();
-              setReplyTarget(null);
+            if (e.key === 'Escape') {
+              if (editingTarget) {
+                e.preventDefault();
+                handleCancelEdit();
+              } else if (replyTarget) {
+                e.preventDefault();
+                setReplyTarget(null);
+              }
             }
           }}
-          disabled={chatSending}
+          disabled={chatSending || savingEdit}
           placeholder={
-            replyTarget
+            editingTarget
+              ? 'Update your message…'
+              : replyTarget
               ? `Reply to ${resolveReplyAuthorLabel(replyTarget, friend)}…`
               : 'Message'
           }
@@ -870,11 +1185,20 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         />
         <button
           type="submit"
-          disabled={chatSending || !draftMsg.trim()}
+          disabled={chatSending || savingEdit || !draftMsg.trim()}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold text-sm min-h-[44px] transition-colors"
         >
-          <Send className="w-4 h-4" />
-          <span>{chatSending ? 'Sending…' : 'Send'}</span>
+          {editingTarget ? (
+            <>
+              <Check className="w-4 h-4" />
+              <span>{savingEdit ? 'Saving…' : 'Save'}</span>
+            </>
+          ) : (
+            <>
+              <Send className="w-4 h-4" />
+              <span>{chatSending ? 'Sending…' : 'Send'}</span>
+            </>
+          )}
         </button>
       </form>
     </div>
@@ -1208,6 +1532,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
                 const preview = !lastMsg
                   ? 'No messages yet'
+                  : lastMsg.deletedAt
+                  ? 'This message was deleted'
                   : lastMsg.type === 'invite'
                   ? 'Study invite'
                   : lastMsg.type === 'post'
@@ -1277,13 +1603,23 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         </div>
                       )}
                       <div
-                        className={`text-xs truncate mt-0.5 ${
-                          unread > 0
+                        className={`flex items-center gap-1.5 text-xs mt-0.5 ${
+                          lastMsg?.deletedAt
+                            ? 'italic text-slate-500 dark:text-slate-400'
+                            : unread > 0
                             ? 'font-semibold text-slate-900 dark:text-slate-100'
                             : 'text-slate-600 dark:text-slate-300/85'
                         }`}
                       >
-                        {preview}
+                        {lastMsg &&
+                          lastMsg.me &&
+                          !lastMsg.deletedAt &&
+                          lastMsg.id !== undefined && (
+                            <DeliveryPulseIndicator
+                              stage={getDeliveryStage(lastMsg)}
+                            />
+                          )}
+                        <span className="truncate">{preview}</span>
                       </div>
                     </div>
                     {unread > 0 && (
@@ -1319,6 +1655,35 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       {/* Mobile full-screen chat overlay */}
       {selectedFriend && (
         <div className="lg:hidden">{renderChatPanel(selectedFriend, true)}</div>
+      )}
+
+      {/* Long-press / context-menu message action sheet */}
+      {selectedFriend && actionSheetMsg && (
+        <ChatMessageActionSheet
+          message={actionSheetMsg}
+          friend={selectedFriend}
+          currentUserId={currentUserId}
+          previewText={getMessagePreviewText(actionSheetMsg)}
+          onClose={() => setActionSheetMsgKey(null)}
+          onReact={(emoji) => {
+            if (actionSheetMsg.id !== undefined && onToggleReaction) {
+              void triggerHaptic('light');
+              void onToggleReaction(selectedFriend.name, actionSheetMsg.id, emoji);
+            }
+          }}
+          onReply={() => handleStartReply(actionSheetMsg, selectedFriend)}
+          onEdit={() => handleStartEdit(actionSheetMsg)}
+          onCopy={() => {
+            if (actionSheetMsg.type === 'text' && !actionSheetMsg.deletedAt) {
+              onCopyMessageText?.(actionSheetMsg.text);
+            }
+          }}
+          onDelete={() => {
+            if (actionSheetMsg.id !== undefined && onDeleteMessage) {
+              void onDeleteMessage(selectedFriend.name, actionSheetMsg.id);
+            }
+          }}
+        />
       )}
     </div>
   );

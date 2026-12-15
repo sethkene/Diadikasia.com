@@ -188,6 +188,14 @@ export interface FriendRequestItem {
   createdAt: string;
 }
 
+export type ChatReactionEmoji = '🩺' | '❤️' | '👍' | '🙌' | '😂' | '❓';
+
+export interface ChatMessageReaction {
+  userId: string;
+  emoji: ChatReactionEmoji;
+  createdAt?: string;
+}
+
 export interface ChatReplyRef {
   messageId?: number;
   senderId?: string;
@@ -195,51 +203,41 @@ export interface ChatReplyRef {
   text: string;
 }
 
+export interface ChatMessageBase {
+  id?: number;
+  senderId?: string;
+  recipientId?: string;
+  createdAt?: string;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  editedAt?: string | null;
+  editCount?: number;
+  deletedAt?: string | null;
+  reactions?: ChatMessageReaction[];
+  me: boolean;
+}
+
 export type ChatMessage =
-  | {
-      id?: number;
-      senderId?: string;
-      recipientId?: string;
-      createdAt?: string;
-      readAt?: string | null;
-      me: boolean;
+  | (ChatMessageBase & {
       type: 'text';
       text: string;
       replyTo?: ChatReplyRef;
-    }
-  | {
-      id?: number;
-      senderId?: string;
-      recipientId?: string;
-      createdAt?: string;
-      readAt?: string | null;
-      me: boolean;
+    })
+  | (ChatMessageBase & {
       type: 'remind';
       vid: number;
-    }
-  | {
-      id?: number;
-      senderId?: string;
-      recipientId?: string;
-      createdAt?: string;
-      readAt?: string | null;
-      me: boolean;
+    })
+  | (ChatMessageBase & {
       type: 'post';
       pid: number;
-    }
-  | {
-      id?: number;
-      senderId?: string;
-      recipientId?: string;
-      createdAt?: string;
-      readAt?: string | null;
-      me: boolean;
+    })
+  | (ChatMessageBase & {
       type: 'invite';
       vid: number;
       when: string;
       note: string;
       status: 'pending' | 'accepted';
-    };
+    });
 
 export interface NotificationItem {
   id: number;
