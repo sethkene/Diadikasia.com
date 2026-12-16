@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bookmark,
   Check,
@@ -8,6 +9,7 @@ import {
   Copyright,
   ExternalLink,
   Eye,
+  EyeOff,
   Heart,
   Loader2,
   Maximize,
@@ -17,6 +19,7 @@ import {
   RectangleHorizontal,
   RefreshCw,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import type { DetailTab, PracticeSession, ProcedureVideo } from '../types';
 import {
@@ -58,6 +61,19 @@ interface ProcedureDetailModalProps {
   ) => void;
   onOpenInstructorProfile: (instructorName: string) => void;
   shareEnabled: boolean;
+  canManageProcedure?: boolean;
+  canRestoreProcedure?: boolean;
+  procedureActionBusy?: boolean;
+  onTakeDownProcedure?: (
+    procedureId: number,
+    reason: string,
+  ) => Promise<boolean> | boolean | void;
+  onRestoreProcedure?: (
+    procedureId: number,
+  ) => Promise<boolean> | boolean | void;
+  onDeleteProcedure?: (
+    procedureId: number,
+  ) => Promise<boolean> | boolean | void;
 }
 
 export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
@@ -78,6 +94,12 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
   onPracticeAction,
   onOpenInstructorProfile,
   shareEnabled,
+  canManageProcedure = false,
+  canRestoreProcedure = false,
+  procedureActionBusy = false,
+  onTakeDownProcedure,
+  onRestoreProcedure,
+  onDeleteProcedure,
 }) => {
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewProgress, setPreviewProgress] = useState(0);
@@ -85,6 +107,10 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
   const [isNativeBuffering, setIsNativeBuffering] = useState(false);
   const [nativeRetryKey, setNativeRetryKey] = useState(0);
   const [theaterMode, setTheaterMode] = useState(false);
+  const [manageConfirmMode, setManageConfirmMode] = useState<
+    'none' | 'takedown' | 'delete'
+  >('none');
+  const [takedownReason, setTakedownReason] = useState('');
   const [scoreBurst, setScoreBurst] = useState<{
     id: number;
     label: string;
@@ -98,6 +124,8 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
     setFailedVideoUrl(null);
     setIsNativeBuffering(false);
     setNativeRetryKey(0);
+    setManageConfirmMode('none');
+    setTakedownReason('');
   }, [video.id]);
 
   // Keyboard shortcut: press "t" on desktop to toggle Theater Mode while watching
@@ -761,6 +789,61 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
         </div>
       </div>
 
+      {video.isPublished === false && (
+        <div
+          className={`${
+            theaterMode && tab === 'watch' ? 'max-w-[1480px]' : 'max-w-7xl'
+          } mx-auto px-4 pt-3.5`}
+        >
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0 text-xs">
+                <div className="font-bold text-amber-950">
+                  Taken down · Hidden from the public library
+                </div>
+                <p className="text-amber-900/90 mt-0.5">
+                  {video.takedownReason
+                    ? `Reason: ${video.takedownReason}`
+                    : 'Learners can no longer see this video while it is unpublished.'}
+                </p>
+                {!canRestoreProcedure && (
+                  <p className="text-amber-800 mt-1">
+                    Taken down by an administrator. Ask an admin to restore it.
+                  </p>
+                )}
+              </div>
+            </div>
+            {canManageProcedure && (
+              <div className="flex items-center gap-2 shrink-0">
+                {canRestoreProcedure && onRestoreProcedure && (
+                  <button
+                    type="button"
+                    disabled={procedureActionBusy}
+                    onClick={() => void onRestoreProcedure(video.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[38px] transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{procedureActionBusy ? 'Restoring…' : 'Restore'}</span>
+                  </button>
+                )}
+                {onDeleteProcedure && (
+                  <button
+                    type="button"
+                    disabled={procedureActionBusy}
+                    onClick={() => setManageConfirmMode('delete')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-300 bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 text-xs font-semibold min-h-[38px] transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete permanently</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Mode Switch */}
       <div
         className={`${
@@ -1130,6 +1213,167 @@ export const ProcedureDetailModal: React.FC<ProcedureDetailModalProps> = ({
                   View profile
                 </span>
               </button>
+
+              {canManageProcedure && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <div className="font-display font-bold text-sm text-slate-900">
+                        Manage published procedure
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {video.isPublished === false
+                          ? 'Restore this video to the library or remove it permanently.'
+                          : 'Take down hides this video without deleting learner progress. Delete permanently removes the video and its files.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {video.isPublished === false ? (
+                        canRestoreProcedure &&
+                        onRestoreProcedure && (
+                          <button
+                            type="button"
+                            disabled={procedureActionBusy}
+                            onClick={() => void onRestoreProcedure(video.id)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[40px] transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>
+                              {procedureActionBusy
+                                ? 'Restoring…'
+                                : 'Restore to library'}
+                            </span>
+                          </button>
+                        )
+                      ) : (
+                        onTakeDownProcedure && (
+                          <button
+                            type="button"
+                            disabled={procedureActionBusy}
+                            onClick={() =>
+                              setManageConfirmMode((prev) =>
+                                prev === 'takedown' ? 'none' : 'takedown',
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 text-xs font-semibold min-h-[40px] transition-colors"
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Take down</span>
+                          </button>
+                        )
+                      )}
+                      {onDeleteProcedure && (
+                        <button
+                          type="button"
+                          disabled={procedureActionBusy}
+                          onClick={() =>
+                            setManageConfirmMode((prev) =>
+                              prev === 'delete' ? 'none' : 'delete',
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 text-xs font-semibold min-h-[40px] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete permanently</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {manageConfirmMode === 'takedown' && onTakeDownProcedure && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/75 p-3.5 space-y-2.5">
+                      <div className="text-xs font-semibold text-amber-950">
+                        Confirm takedown (unpublish)
+                      </div>
+                      <p className="text-xs text-amber-900/90">
+                        This hides “{video.title}” from the Procedures library
+                        right away. Learner progress and the video stay intact
+                        so it can be restored later.
+                      </p>
+                      <input
+                        type="text"
+                        value={takedownReason}
+                        onChange={(e) => setTakedownReason(e.target.value)}
+                        maxLength={500}
+                        placeholder="Optional reason (e.g., updating clinical guidelines)"
+                        className="w-full border border-amber-300 bg-white rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 min-h-[40px]"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={procedureActionBusy}
+                          onClick={() => setManageConfirmMode('none')}
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-white min-h-[38px]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={procedureActionBusy}
+                          onClick={async () => {
+                            const ok = await onTakeDownProcedure(
+                              video.id,
+                              takedownReason,
+                            );
+                            if (ok !== false) {
+                              setManageConfirmMode('none');
+                              setTakedownReason('');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[38px]"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>
+                            {procedureActionBusy
+                              ? 'Taking down…'
+                              : 'Confirm take down'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {manageConfirmMode === 'delete' && onDeleteProcedure && (
+                    <div className="rounded-xl border border-red-200 bg-red-50/80 p-3.5 space-y-2.5">
+                      <div className="text-xs font-semibold text-red-900">
+                        Permanently delete this procedure?
+                      </div>
+                      <p className="text-xs text-red-800/90">
+                        This permanently removes “{video.title}”, its comments,
+                        saves, and uploaded video file. This cannot be undone.
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={procedureActionBusy}
+                          onClick={() => setManageConfirmMode('none')}
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-white min-h-[38px]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={procedureActionBusy}
+                          onClick={async () => {
+                            const ok = await onDeleteProcedure(video.id);
+                            if (ok !== false) {
+                              setManageConfirmMode('none');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[38px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>
+                            {procedureActionBusy
+                              ? 'Deleting…'
+                              : 'Delete permanently'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Right / Step-by-step guide */}

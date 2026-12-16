@@ -71,6 +71,7 @@ export interface VideoCredit {
 
 export interface ProcedureVideo {
   id: number;
+  submissionId?: number;
   authorId?: string;
   discipline: Discipline;
   category: string;
@@ -94,6 +95,10 @@ export interface ProcedureVideo {
   videoProvider?: ExternalVideoProvider;
   externalVideoId?: string;
   isExternalVideo?: boolean;
+  isPublished?: boolean;
+  takenDownAt?: string | null;
+  takenDownBy?: string | null;
+  takedownReason?: string | null;
 }
 
 export interface CommentItem {
@@ -203,6 +208,14 @@ export interface ChatReplyRef {
   text: string;
 }
 
+export interface VoiceNoteDraft {
+  blob: Blob;
+  mimeType: string;
+  durationSec: number;
+  waveform: number[];
+  previewUrl?: string;
+}
+
 export interface ChatMessageBase {
   id?: number;
   senderId?: string;
@@ -210,6 +223,7 @@ export interface ChatMessageBase {
   createdAt?: string;
   deliveredAt?: string | null;
   readAt?: string | null;
+  playedAt?: string | null;
   editedAt?: string | null;
   editCount?: number;
   deletedAt?: string | null;
@@ -221,6 +235,16 @@ export type ChatMessage =
   | (ChatMessageBase & {
       type: 'text';
       text: string;
+      replyTo?: ChatReplyRef;
+    })
+  | (ChatMessageBase & {
+      type: 'voice';
+      audioPath?: string | null;
+      audioUrl?: string | null;
+      audioMime?: string | null;
+      durationSec: number;
+      waveform: number[];
+      transcript?: string | null;
       replyTo?: ChatReplyRef;
     })
   | (ChatMessageBase & {

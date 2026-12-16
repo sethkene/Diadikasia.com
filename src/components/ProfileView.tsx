@@ -6,11 +6,13 @@ import {
   ClipboardCheck,
   Copyright,
   ExternalLink,
+  EyeOff,
   Flag,
   Globe,
   LogOut,
   Moon,
   Plus,
+  RotateCcw,
   Settings,
   Shield,
   Sun,
@@ -57,6 +59,7 @@ interface ProfileViewProps {
   reports: ReportedPost[];
   posts: ReelPost[];
   videos: ProcedureVideo[];
+  takenDownVideos?: ProcedureVideo[];
   savedVideos: ProcedureVideo[];
   extraViews: Record<number, number>;
   completedStepsMap: Record<number, boolean[]>;
@@ -66,6 +69,17 @@ interface ProfileViewProps {
   onChangeTheme?: (theme: AppTheme) => void;
   onClearRejectedSubmission?: (submissionId: number) => void;
   onClearAllRejectedSubmissions?: (submissionIds: number[]) => void;
+  busyProcedureId?: number | null;
+  onTakeDownProcedure?: (
+    procedureId: number,
+    reason: string,
+  ) => Promise<boolean> | boolean | void;
+  onRestoreProcedure?: (
+    procedureId: number,
+  ) => Promise<boolean> | boolean | void;
+  onDeleteProcedure?: (
+    procedureId: number,
+  ) => Promise<boolean> | boolean | void;
   onUpdateClinicalTitle?: (
     title: string,
   ) => Promise<{ error?: string } | void>;
@@ -165,6 +179,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   reports,
   posts,
   videos,
+  takenDownVideos = [],
   savedVideos,
   extraViews,
   completedStepsMap,
@@ -174,6 +189,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onChangeTheme,
   onClearRejectedSubmission,
   onClearAllRejectedSubmissions,
+  busyProcedureId = null,
+  onTakeDownProcedure,
+  onRestoreProcedure,
+  onDeleteProcedure,
   onUpdateClinicalTitle,
   onUploadAvatar,
   onRemoveAvatar,
@@ -213,6 +232,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [submissionFilter, setSubmissionFilter] =
     useState<SubmissionFilter>('all');
   const [adminTab, setAdminTab] = useState<AdminSection>('applications');
+  const [libraryFilter, setLibraryFilter] = useState<'live' | 'taken_down'>(
+    'live',
+  );
+  const [myLibraryFilter, setMyLibraryFilter] = useState<'live' | 'taken_down'>(
+    'live',
+  );
+  const [confirmProcAction, setConfirmProcAction] = useState<{
+    id: number;
+    mode: 'takedown' | 'delete';
+    scope: string;
+  } | null>(null);
+  const [procTakedownReason, setProcTakedownReason] = useState('');
   const [declineNotes, setDeclineNotes] = useState<Record<number, string>>({});
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [staffName, setStaffName] = useState('');
@@ -842,6 +873,266 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           )}
 
+          {(() => {
+            const isOwnVideo = (v: ProcedureVideo) =>
+              user.id
+                ? v.authorId === user.id
+                : v.instructor.toLowerCase().includes(user.name.toLowerCase());
+            const myLive = videos.filter(isOwnVideo);
+            const myTakenDown = takenDownVideos.filter(isOwnVideo);
+            if (myLive.length === 0 && myTakenDown.length === 0) return null;
+            const showingTakenDown = myLibraryFilter === 'taken_down';
+            const displayed = showingTakenDown ? myTakenDown : myLive;
+            const isStaffReviewer =
+              user.role === 'admin' ||
+              (user.role === 'sub_admin' &&
+                Boolean(user.permissions?.canReviewVideos));
+
+            return (
+              <div className="social-surface border rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+                      Your published procedures
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      Take down to hide temporarily without losing learner
+                      progress, or delete permanently.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMyLibraryFilter('live')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                        myLibraryFilter === 'live'
+                          ? 'bg-teal-700 dark:bg-teal-500 border-teal-700 dark:border-teal-500 text-white dark:text-slate-950'
+                          : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      Live ({myLive.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMyLibraryFilter('taken_down')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                        myLibraryFilter === 'taken_down'
+                          ? 'bg-amber-600 border-amber-600 text-white'
+                          : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      Taken down ({myTakenDown.length})
+                    </button>
+                  </div>
+                </div>
+
+                {displayed.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {displayed.map((v) => {
+                      const isBusy = busyProcedureId === v.id;
+                      const canRestoreSelf =
+                        isStaffReviewer ||
+                        !v.takenDownBy ||
+                        v.takenDownBy === user.id;
+                      const isConfirmingHere =
+                        confirmProcAction?.id === v.id &&
+                        confirmProcAction.scope === 'mine';
+
+                      return (
+                        <div
+                          key={v.id}
+                          className="p-3 rounded-xl social-surface-subtle border space-y-2.5"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {v.title}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {v.discipline === 'nursing'
+                                  ? 'Nursing'
+                                  : 'Surgical'}{' '}
+                                · {v.category} · {v.region}
+                              </div>
+                              {showingTakenDown && v.takedownReason && (
+                                <div className="text-[11px] text-amber-800 dark:text-amber-300 mt-1">
+                                  Reason: {v.takedownReason}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onOpenVideo(v.id)}
+                                className="px-2.5 py-1.5 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] hover:bg-white dark:hover:bg-[#143246] text-xs font-semibold text-teal-700 dark:text-teal-300 min-h-[34px]"
+                              >
+                                View
+                              </button>
+                              {showingTakenDown ? (
+                                canRestoreSelf && onRestoreProcedure ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void onRestoreProcedure(v.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[34px]"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>{isBusy ? 'Restoring…' : 'Restore'}</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300 px-1.5">
+                                    Admin taken down
+                                  </span>
+                                )
+                              ) : (
+                                onTakeDownProcedure && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setProcTakedownReason('');
+                                      setConfirmProcAction(
+                                        isConfirmingHere &&
+                                          confirmProcAction.mode === 'takedown'
+                                          ? null
+                                          : {
+                                              id: v.id,
+                                              mode: 'takedown',
+                                              scope: 'mine',
+                                            },
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-400/35 bg-amber-50/80 dark:bg-amber-950/40 hover:bg-amber-100/80 text-amber-900 dark:text-amber-200 text-xs font-semibold min-h-[34px]"
+                                  >
+                                    <EyeOff className="w-3 h-3" />
+                                    <span>Take down</span>
+                                  </button>
+                                )
+                              )}
+                              {onDeleteProcedure && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setConfirmProcAction(
+                                      isConfirmingHere &&
+                                        confirmProcAction.mode === 'delete'
+                                        ? null
+                                        : {
+                                            id: v.id,
+                                            mode: 'delete',
+                                            scope: 'mine',
+                                          },
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-300/70 dark:border-red-400/35 bg-red-50/80 dark:bg-red-950/40 hover:bg-red-100/80 text-red-700 dark:text-red-300 text-xs font-semibold min-h-[34px]"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isConfirmingHere &&
+                            confirmProcAction.mode === 'takedown' &&
+                            onTakeDownProcedure && (
+                              <div className="rounded-xl border border-amber-300/70 dark:border-amber-400/30 bg-amber-50/80 dark:bg-amber-950/40 p-3 space-y-2">
+                                <div className="text-xs font-semibold text-amber-950 dark:text-amber-200">
+                                  Hide “{v.title}” from the Procedures library?
+                                </div>
+                                <input
+                                  type="text"
+                                  value={procTakedownReason}
+                                  onChange={(e) =>
+                                    setProcTakedownReason(e.target.value)
+                                  }
+                                  maxLength={500}
+                                  placeholder="Optional reason (e.g., updating steps)"
+                                  className="w-full border border-amber-300 dark:border-amber-400/35 bg-white dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmProcAction(null)}
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      const ok = await onTakeDownProcedure(
+                                        v.id,
+                                        procTakedownReason,
+                                      );
+                                      if (ok !== false) {
+                                        setConfirmProcAction(null);
+                                        setProcTakedownReason('');
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold"
+                                  >
+                                    {isBusy
+                                      ? 'Taking down…'
+                                      : 'Confirm take down'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                          {isConfirmingHere &&
+                            confirmProcAction.mode === 'delete' &&
+                            onDeleteProcedure && (
+                              <div className="rounded-xl border border-red-300/70 dark:border-red-400/30 bg-red-50/80 dark:bg-red-950/40 p-3 space-y-2">
+                                <div className="text-xs font-semibold text-red-900 dark:text-red-200">
+                                  Permanently delete “{v.title}”? This removes
+                                  the video, comments, and uploaded files and
+                                  cannot be undone.
+                                </div>
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmProcAction(null)}
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      const ok = await onDeleteProcedure(v.id);
+                                      if (ok !== false) {
+                                        setConfirmProcAction(null);
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold"
+                                  >
+                                    {isBusy
+                                      ? 'Deleting…'
+                                      : 'Delete permanently'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {showingTakenDown
+                      ? 'You have no taken-down procedure videos.'
+                      : 'You have no live published procedures right now.'}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {(
@@ -941,17 +1232,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   <div className="pt-2.5 border-t border-teal-900/10 dark:border-teal-300/15 space-y-1.5">
-                    <span
-                      className={`text-xs font-bold ${
+                    {(() => {
+                      const matchedTakenDown =
                         s.status === 'ok'
-                          ? 'text-emerald-700 dark:text-emerald-300'
-                          : s.status === 'rej'
-                          ? 'text-red-700 dark:text-red-300'
-                          : 'text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      {STATUS_LABELS[s.status]}
-                    </span>
+                          ? takenDownVideos.find((v) => v.submissionId === s.id)
+                          : undefined;
+                      if (matchedTakenDown) {
+                        return (
+                          <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                            Taken down
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          className={`text-xs font-bold ${
+                            s.status === 'ok'
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : s.status === 'rej'
+                              ? 'text-red-700 dark:text-red-300'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {STATUS_LABELS[s.status]}
+                        </span>
+                      );
+                    })()}
                     {s.note && s.status !== 'pending' && (
                       <p className="text-xs text-slate-600 dark:text-slate-300">
                         Reviewer note: {s.note}
@@ -1354,6 +1660,234 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {subAdminPerms.canReviewVideos && (
+              <div className="social-surface border rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+                    Procedure library
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setLibraryFilter('live')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                        libraryFilter === 'live'
+                          ? 'bg-teal-700 dark:bg-teal-500 border-teal-700 dark:border-teal-500 text-white dark:text-slate-950'
+                          : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      Live ({videos.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLibraryFilter('taken_down')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                        libraryFilter === 'taken_down'
+                          ? 'bg-amber-600 border-amber-600 text-white'
+                          : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      Taken down ({takenDownVideos.length})
+                    </button>
+                  </div>
+                </div>
+                {(() => {
+                  const list =
+                    libraryFilter === 'taken_down' ? takenDownVideos : videos;
+                  if (list.length === 0) {
+                    return (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {libraryFilter === 'taken_down'
+                          ? 'No taken-down procedures.'
+                          : 'No published procedures loaded yet.'}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                      {list.map((v) => {
+                        const isBusy = busyProcedureId === v.id;
+                        const isConfirmingHere =
+                          confirmProcAction?.id === v.id &&
+                          confirmProcAction.scope === 'subadmin';
+                        return (
+                          <div
+                            key={v.id}
+                            className="p-2.5 rounded-xl social-surface-subtle border space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {v.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {v.discipline === 'nursing'
+                                    ? 'Nursing'
+                                    : 'Surgical'}{' '}
+                                  · {v.category} · {v.region}
+                                </div>
+                                {libraryFilter === 'taken_down' &&
+                                  v.takedownReason && (
+                                    <div className="text-[11px] text-amber-800 dark:text-amber-300 mt-0.5">
+                                      Reason: {v.takedownReason}
+                                    </div>
+                                  )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenVideo(v.id)}
+                                className="px-2.5 py-1 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] text-[11px] font-semibold text-teal-700 dark:text-teal-300"
+                              >
+                                View
+                              </button>
+                              {libraryFilter === 'taken_down' ? (
+                                onRestoreProcedure && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void onRestoreProcedure(v.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] font-semibold"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>
+                                      {isBusy ? 'Restoring…' : 'Restore'}
+                                    </span>
+                                  </button>
+                                )
+                              ) : (
+                                onTakeDownProcedure && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setProcTakedownReason('');
+                                      setConfirmProcAction(
+                                        isConfirmingHere &&
+                                          confirmProcAction.mode === 'takedown'
+                                          ? null
+                                          : {
+                                              id: v.id,
+                                              mode: 'takedown',
+                                              scope: 'subadmin',
+                                            },
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300/80 dark:border-amber-400/35 bg-amber-50/80 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-[11px] font-semibold"
+                                  >
+                                    <EyeOff className="w-3 h-3" />
+                                    <span>Take down</span>
+                                  </button>
+                                )
+                              )}
+                              {onDeleteProcedure && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setConfirmProcAction(
+                                      isConfirmingHere &&
+                                        confirmProcAction.mode === 'delete'
+                                        ? null
+                                        : {
+                                            id: v.id,
+                                            mode: 'delete',
+                                            scope: 'subadmin',
+                                          },
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-300/70 dark:border-red-400/35 bg-red-50/80 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[11px] font-semibold"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {isConfirmingHere &&
+                              confirmProcAction.mode === 'takedown' &&
+                              onTakeDownProcedure && (
+                                <div className="rounded-lg border border-amber-300/70 dark:border-amber-400/30 bg-amber-50/80 dark:bg-amber-950/40 p-2.5 space-y-2">
+                                  <input
+                                    type="text"
+                                    value={procTakedownReason}
+                                    onChange={(e) =>
+                                      setProcTakedownReason(e.target.value)
+                                    }
+                                    maxLength={500}
+                                    placeholder="Optional takedown reason"
+                                    className="w-full border border-amber-300 dark:border-amber-400/35 bg-white dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-1.5 text-xs"
+                                  />
+                                  <div className="flex justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmProcAction(null)}
+                                      className="px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={async () => {
+                                        const ok = await onTakeDownProcedure(
+                                          v.id,
+                                          procTakedownReason,
+                                        );
+                                        if (ok !== false) {
+                                          setConfirmProcAction(null);
+                                          setProcTakedownReason('');
+                                        }
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                                    >
+                                      {isBusy ? 'Working…' : 'Confirm'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                            {isConfirmingHere &&
+                              confirmProcAction.mode === 'delete' &&
+                              onDeleteProcedure && (
+                                <div className="rounded-lg border border-red-300/70 dark:border-red-400/30 bg-red-50/80 dark:bg-red-950/40 p-2.5 space-y-2">
+                                  <div className="text-[11px] font-semibold text-red-900 dark:text-red-200">
+                                    Delete permanently? This cannot be undone.
+                                  </div>
+                                  <div className="flex justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmProcAction(null)}
+                                      className="px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={async () => {
+                                        const ok = await onDeleteProcedure(v.id);
+                                        if (ok !== false) {
+                                          setConfirmProcAction(null);
+                                        }
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold"
+                                    >
+                                      {isBusy ? 'Deleting…' : 'Delete'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1851,45 +2385,238 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
 
                 <div className="social-surface border rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
-                      Published procedure library
+                      Procedure library
                     </div>
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                      {videos.length} live
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setLibraryFilter('live')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                          libraryFilter === 'live'
+                            ? 'bg-teal-700 dark:bg-teal-500 border-teal-700 dark:border-teal-500 text-white dark:text-slate-950'
+                            : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        Live ({videos.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLibraryFilter('taken_down')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                          libraryFilter === 'taken_down'
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'social-surface-subtle text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        Taken down ({takenDownVideos.length})
+                      </button>
+                    </div>
                   </div>
-                  {videos.length > 0 ? (
-                    <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
-                      {videos.map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => onOpenVideo(v.id)}
-                          className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl social-surface-subtle border hover:border-teal-500 text-left transition-colors"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {v.title}
+                  {(() => {
+                    const list =
+                      libraryFilter === 'taken_down' ? takenDownVideos : videos;
+                    if (list.length === 0) {
+                      return (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {libraryFilter === 'taken_down'
+                            ? 'No taken-down procedures right now.'
+                            : 'No published procedures loaded yet.'}
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                        {list.map((v) => {
+                          const isBusy = busyProcedureId === v.id;
+                          const isConfirmingHere =
+                            confirmProcAction?.id === v.id &&
+                            confirmProcAction.scope === 'admin';
+                          return (
+                            <div
+                              key={v.id}
+                              className="p-2.5 rounded-xl social-surface-subtle border space-y-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {v.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {v.discipline === 'nursing'
+                                    ? 'Nursing'
+                                    : 'Surgical'}{' '}
+                                  · {v.category} · {v.region}
+                                </div>
+                                {libraryFilter === 'taken_down' &&
+                                  v.takedownReason && (
+                                    <div className="text-[11px] text-amber-800 dark:text-amber-300 mt-0.5">
+                                      Reason: {v.takedownReason}
+                                    </div>
+                                  )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenVideo(v.id)}
+                                  className="px-2.5 py-1 rounded-lg border border-teal-900/15 dark:border-teal-300/20 bg-white/80 dark:bg-[#0e2433] hover:bg-white dark:hover:bg-[#143246] text-[11px] font-semibold text-teal-700 dark:text-teal-300"
+                                >
+                                  View
+                                </button>
+                                {libraryFilter === 'taken_down' ? (
+                                  onRestoreProcedure && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() =>
+                                        void onRestoreProcedure(v.id)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] font-semibold"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>
+                                        {isBusy ? 'Restoring…' : 'Restore'}
+                                      </span>
+                                    </button>
+                                  )
+                                ) : (
+                                  onTakeDownProcedure && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setProcTakedownReason('');
+                                        setConfirmProcAction(
+                                          isConfirmingHere &&
+                                            confirmProcAction.mode ===
+                                              'takedown'
+                                            ? null
+                                            : {
+                                                id: v.id,
+                                                mode: 'takedown',
+                                                scope: 'admin',
+                                              },
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300/80 dark:border-amber-400/35 bg-amber-50/80 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-[11px] font-semibold"
+                                    >
+                                      <EyeOff className="w-3 h-3" />
+                                      <span>Take down</span>
+                                    </button>
+                                  )
+                                )}
+                                {onDeleteProcedure && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setConfirmProcAction(
+                                        isConfirmingHere &&
+                                          confirmProcAction.mode === 'delete'
+                                          ? null
+                                          : {
+                                              id: v.id,
+                                              mode: 'delete',
+                                              scope: 'admin',
+                                            },
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-300/70 dark:border-red-400/35 bg-red-50/80 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[11px] font-semibold"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Delete</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {isConfirmingHere &&
+                                confirmProcAction.mode === 'takedown' &&
+                                onTakeDownProcedure && (
+                                  <div className="rounded-lg border border-amber-300/70 dark:border-amber-400/30 bg-amber-50/80 dark:bg-amber-950/40 p-2.5 space-y-2">
+                                    <input
+                                      type="text"
+                                      value={procTakedownReason}
+                                      onChange={(e) =>
+                                        setProcTakedownReason(e.target.value)
+                                      }
+                                      maxLength={500}
+                                      placeholder="Optional takedown reason"
+                                      className="w-full border border-amber-300 dark:border-amber-400/35 bg-white dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-1.5 text-xs"
+                                    />
+                                    <div className="flex justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmProcAction(null)
+                                        }
+                                        className="px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={async () => {
+                                          const ok = await onTakeDownProcedure(
+                                            v.id,
+                                            procTakedownReason,
+                                          );
+                                          if (ok !== false) {
+                                            setConfirmProcAction(null);
+                                            setProcTakedownReason('');
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold"
+                                      >
+                                        {isBusy ? 'Working…' : 'Confirm'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                              {isConfirmingHere &&
+                                confirmProcAction.mode === 'delete' &&
+                                onDeleteProcedure && (
+                                  <div className="rounded-lg border border-red-300/70 dark:border-red-400/30 bg-red-50/80 dark:bg-red-950/40 p-2.5 space-y-2">
+                                    <div className="text-[11px] font-semibold text-red-900 dark:text-red-200">
+                                      Permanently delete this procedure? This
+                                      cannot be undone.
+                                    </div>
+                                    <div className="flex justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmProcAction(null)
+                                        }
+                                        className="px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={async () => {
+                                          const ok = await onDeleteProcedure(
+                                            v.id,
+                                          );
+                                          if (ok !== false) {
+                                            setConfirmProcAction(null);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold"
+                                      >
+                                        {isBusy ? 'Deleting…' : 'Delete'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {v.discipline === 'nursing'
-                                ? 'Nursing'
-                                : 'Surgical'}{' '}
-                              · {v.category} · {v.region}
-                            </div>
-                          </div>
-                          <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 shrink-0">
-                            View
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      No published procedures loaded yet.
-                    </p>
-                  )}
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

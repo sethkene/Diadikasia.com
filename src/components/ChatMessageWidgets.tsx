@@ -20,15 +20,17 @@ import {
   CHAT_REACTION_OPTIONS,
 } from '../services/chat';
 
-export type DeliveryStage = 'sent' | 'reached' | 'viewed';
+export type DeliveryStage = 'sent' | 'reached' | 'viewed' | 'listened';
 
 export function getDeliveryStage(message: ChatMessage): DeliveryStage {
+  if (message.type === 'voice' && message.playedAt) return 'listened';
   if (message.readAt) return 'viewed';
   if (message.deliveredAt) return 'reached';
   return 'sent';
 }
 
 export function getDeliveryStageLabel(stage: DeliveryStage): string {
+  if (stage === 'listened') return 'Listened';
   if (stage === 'viewed') return 'Viewed';
   if (stage === 'reached') return 'Reached';
   return 'Sent';
@@ -72,8 +74,8 @@ export interface EditBadgeInfo {
 }
 
 /**
- * Distinguishes quick typo corrections (< 5 min after sending) from later
- * revisions (>= 5 min after sending) so clinical discussions stay transparent.
+ * Hides the "Edited" label for quick typo fixes made within 5 minutes of
+ * sending, and displays "Edited · HH:MM" for edits made 5 minutes or later.
  */
 export function getEditBadgeInfo(message: ChatMessage): EditBadgeInfo | null {
   if (!message.editedAt || message.deletedAt) return null;
@@ -84,20 +86,13 @@ export function getEditBadgeInfo(message: ChatMessage): EditBadgeInfo | null {
       ? Math.max(0, editedMs - createdMs)
       : 0;
   const isLateEdit = diffMs >= CHAT_QUICK_EDIT_WINDOW_MS;
+  if (!isLateEdit) return null;
+
   const editClock = formatShortClock(message.editedAt);
-
-  if (isLateEdit && editClock) {
-    return {
-      label: `Edited · ${editClock}`,
-      isLateEdit: true,
-      tooltip: `Revised after 5 minutes (${formatDetailedTimestamp(message.editedAt)})`,
-    };
-  }
-
   return {
-    label: 'Edited',
-    isLateEdit: false,
-    tooltip: `Edited within 5 minutes (${formatDetailedTimestamp(message.editedAt)})`,
+    label: editClock ? `Edited · ${editClock}` : 'Edited',
+    isLateEdit: true,
+    tooltip: `Edited after 5 minutes (${formatDetailedTimestamp(message.editedAt)})`,
   };
 }
 
@@ -122,7 +117,11 @@ export const DeliveryPulseIndicator: React.FC<{
   const label = getDeliveryStageLabel(stage);
 
   const colorClass =
-    stage === 'viewed'
+    stage === 'listened'
+      ? onTealBubble
+        ? 'text-emerald-200'
+        : 'text-emerald-600 dark:text-emerald-300'
+      : stage === 'viewed'
       ? onTealBubble
         ? 'text-cyan-200'
         : 'text-teal-600 dark:text-teal-300'
@@ -185,6 +184,38 @@ export const DeliveryPulseIndicator: React.FC<{
             strokeWidth="1.65"
             strokeLinecap="round"
             strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      {stage === 'listened' && (
+        <svg
+          viewBox="0 0 18 14"
+          className="w-4 h-3.5"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M3.5 9.2V7A5.5 5.5 0 0 1 14.5 7V9.2"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+          />
+          <rect
+            x="2.2"
+            y="8"
+            width="2.6"
+            height="4"
+            rx="1.1"
+            fill="currentColor"
+          />
+          <rect
+            x="13.2"
+            y="8"
+            width="2.6"
+            height="4"
+            rx="1.1"
+            fill="currentColor"
           />
         </svg>
       )}
@@ -292,7 +323,13 @@ export const ChatMessageActionSheet: React.FC<ChatMessageActionSheetProps> = ({
     message.me && message.type === 'text' && !isDeleted && message.id !== undefined,
   );
   const canDelete = Boolean(message.me && !isDeleted && message.id !== undefined);
-  const canCopy = Boolean(message.type === 'text' && !isDeleted && message.text.trim());
+  const canCopy = Boolean(
+    !isDeleted &&
+      ((message.type === 'text' && message.text.trim()) ||
+        (message.type === 'voice' && Boolean(message.transcript?.trim()))),
+  );
+  const copyLabel =
+    message.type === 'voice' ? 'Copy transcript' : 'Copy text';
   const canReact = Boolean(!isDeleted && message.id !== undefined);
   const myReaction =
     message.reactions?.find((r) => currentUserId && r.userId === currentUserId)
@@ -433,6 +470,20 @@ export const ChatMessageActionSheet: React.FC<ChatMessageActionSheetProps> = ({
                       : 'Not viewed yet'}
                   </span>
                 </div>
+
+                {message.type === 'voice' && (
+                  <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 dark:border-slate-800/70">
+                    <span className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
+                      <DeliveryPulseIndicator stage="listened" />
+                      <span>Listened</span>
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                      {message.playedAt
+                        ? formatDetailedTimestamp(message.playedAt)
+                        : 'Not played yet'}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -516,8 +567,8 @@ export const ChatMessageActionSheet: React.FC<ChatMessageActionSheetProps> = ({
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   {isBeyondQuickEditWindow(message.createdAt)
-                    ? 'Shows edit time'
-                    : 'Shows Edited'}
+                    ? 'Shows Edited'
+                    : 'Quiet edit (< 5 min)'}
                 </span>
               </button>
             )}
@@ -532,7 +583,7 @@ export const ChatMessageActionSheet: React.FC<ChatMessageActionSheetProps> = ({
                 className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/80 min-h-[46px] transition-colors"
               >
                 <Copy className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-                <span>Copy text</span>
+                <span>{copyLabel}</span>
               </button>
             )}
 

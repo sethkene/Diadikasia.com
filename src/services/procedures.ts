@@ -28,6 +28,7 @@ export interface ProcedureFilterParams {
 
 interface ProcedureRow {
   id: number;
+  submission_id?: number | null;
   author_id?: string | null;
   discipline: Discipline;
   category: string;
@@ -44,21 +45,30 @@ interface ProcedureRow {
   video_provider?: string | null;
   external_video_id?: string | null;
   thumbnail_path?: string | null;
+  is_published?: boolean | null;
+  taken_down_at?: string | null;
+  taken_down_by?: string | null;
+  takedown_reason?: string | null;
   views_count: number;
   likes_count: number;
   created_at: string;
 }
 
 const PROCEDURE_SELECT_COLUMNS_BASE =
-  'id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, views_count, likes_count, created_at' as const;
+  'id, submission_id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, views_count, likes_count, created_at' as const;
 
 const PROCEDURE_SELECT_COLUMNS_WITH_THUMB =
-  'id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, thumbnail_path, views_count, likes_count, created_at' as const;
+  'id, submission_id, author_id, discipline, category, title, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, thumbnail_path, views_count, likes_count, created_at' as const;
 
 const PROCEDURE_SELECT_COLUMNS_FULL =
-  'id, author_id, discipline, category, title, description, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, video_provider, external_video_id, thumbnail_path, views_count, likes_count, created_at' as const;
+  'id, submission_id, author_id, discipline, category, title, description, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, video_provider, external_video_id, thumbnail_path, views_count, likes_count, created_at' as const;
 
-let procedureSchemaTier: 'full' | 'thumb' | 'base' = 'full';
+const PROCEDURE_SELECT_COLUMNS_LIFECYCLE =
+  'id, submission_id, author_id, discipline, category, title, description, instructor_display, organization, region, duration, steps, hue, storage_path, external_video_url, video_provider, external_video_id, thumbnail_path, is_published, taken_down_at, taken_down_by, takedown_reason, views_count, likes_count, created_at' as const;
+
+type ProcedureSchemaTier = 'lifecycle' | 'full' | 'thumb' | 'base';
+
+let procedureSchemaTier: ProcedureSchemaTier = 'lifecycle';
 
 export function isMissingColumnError(
   rawError: unknown,
@@ -101,7 +111,17 @@ export function isMissingExternalMetadataColumnError(rawError: unknown): boolean
   ]);
 }
 
-function getProcedureSelectColumns(tier: 'full' | 'thumb' | 'base'): string {
+export function isMissingLifecycleColumnError(rawError: unknown): boolean {
+  return isMissingColumnError(rawError, [
+    'is_published',
+    'taken_down_at',
+    'taken_down_by',
+    'takedown_reason',
+  ]);
+}
+
+function getProcedureSelectColumns(tier: ProcedureSchemaTier): string {
+  if (tier === 'lifecycle') return PROCEDURE_SELECT_COLUMNS_LIFECYCLE;
   if (tier === 'full') return PROCEDURE_SELECT_COLUMNS_FULL;
   if (tier === 'thumb') return PROCEDURE_SELECT_COLUMNS_WITH_THUMB;
   return PROCEDURE_SELECT_COLUMNS_BASE;
@@ -190,6 +210,8 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
 
   return {
     id: row.id,
+    submissionId:
+      typeof row.submission_id === 'number' ? row.submission_id : undefined,
     authorId: row.author_id || undefined,
     discipline: row.discipline,
     category: row.category,
@@ -214,6 +236,13 @@ function mapProcedureRow(row: ProcedureRow): ProcedureVideo {
     videoProvider: externalEmbed?.provider,
     externalVideoId: externalEmbed?.videoId,
     isExternalVideo: Boolean(externalEmbed),
+    isPublished: row.is_published !== false,
+    takenDownAt: row.taken_down_at ?? null,
+    takenDownBy: row.taken_down_by ?? null,
+    takedownReason:
+      typeof row.takedown_reason === 'string' && row.takedown_reason.trim()
+        ? row.takedown_reason.trim()
+        : null,
   };
 }
 
@@ -223,10 +252,15 @@ function sanitizeSearchTerm(raw: string): string {
 }
 
 async function runWithProcedureSchemaFallback<T>(
-  runner: (columns: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
+  runner: (
+    columns: string,
+    tier: ProcedureSchemaTier,
+  ) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
 ): Promise<{ data: T | null; error: { code?: string; message: string } | null }> {
-  const tiers: Array<'full' | 'thumb' | 'base'> =
-    procedureSchemaTier === 'full'
+  const tiers: ProcedureSchemaTier[] =
+    procedureSchemaTier === 'lifecycle'
+      ? ['lifecycle', 'full', 'thumb', 'base']
+      : procedureSchemaTier === 'full'
       ? ['full', 'thumb', 'base']
       : procedureSchemaTier === 'thumb'
       ? ['thumb', 'base']
@@ -238,12 +272,16 @@ async function runWithProcedureSchemaFallback<T>(
   };
 
   for (const tier of tiers) {
-    lastRes = await runner(getProcedureSelectColumns(tier));
+    lastRes = await runner(getProcedureSelectColumns(tier), tier);
     if (!lastRes.error) {
       procedureSchemaTier = tier;
       return lastRes;
     }
     const canStepDown =
+      (tier === 'lifecycle' &&
+        (isMissingLifecycleColumnError(lastRes.error) ||
+          isMissingExternalMetadataColumnError(lastRes.error) ||
+          isMissingThumbnailColumnError(lastRes.error))) ||
       (tier === 'full' &&
         (isMissingExternalMetadataColumnError(lastRes.error) ||
           isMissingThumbnailColumnError(lastRes.error))) ||
@@ -265,18 +303,48 @@ export async function fetchPublishedProcedures(): Promise<{
     return { procedures: [], error: supabaseConfigError };
   }
 
-  const res = await runWithProcedureSchemaFallback((columns) =>
-    supabase!.from('procedures').select(columns).order('id', { ascending: true }),
-  );
+  const res = await runWithProcedureSchemaFallback((columns, tier) => {
+    let query = supabase!.from('procedures').select(columns);
+    if (tier === 'lifecycle') {
+      query = query.eq('is_published', true);
+    }
+    return query.order('id', { ascending: true });
+  });
 
   if (res.error) {
     return { procedures: [], error: res.error.message };
   }
 
   return {
-    procedures: ((res.data || []) as unknown as ProcedureRow[]).map(
-      mapProcedureRow,
-    ),
+    procedures: ((res.data || []) as unknown as ProcedureRow[])
+      .map(mapProcedureRow)
+      .filter((p) => p.isPublished !== false),
+  };
+}
+
+export async function fetchTakenDownProcedures(): Promise<{
+  procedures: ProcedureVideo[];
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { procedures: [] };
+  }
+
+  const { data, error } = await supabase
+    .from('procedures')
+    .select(PROCEDURE_SELECT_COLUMNS_LIFECYCLE)
+    .eq('is_published', false)
+    .order('taken_down_at', { ascending: false });
+
+  if (error) {
+    if (isMissingLifecycleColumnError(error)) {
+      return { procedures: [] };
+    }
+    return { procedures: [], error: error.message };
+  }
+
+  return {
+    procedures: ((data || []) as unknown as ProcedureRow[]).map(mapProcedureRow),
   };
 }
 
@@ -290,8 +358,11 @@ export async function queryPublishedProcedures(
     return { procedures: [], error: supabaseConfigError };
   }
 
-  const { data, error } = await runWithProcedureSchemaFallback((columns) => {
+  const { data, error } = await runWithProcedureSchemaFallback((columns, tier) => {
     let query = supabase!.from('procedures').select(columns);
+    if (tier === 'lifecycle') {
+      query = query.eq('is_published', true);
+    }
 
     if (params.discipline) {
       query = query.eq('discipline', params.discipline);
@@ -320,9 +391,9 @@ export async function queryPublishedProcedures(
   }
 
   return {
-    procedures: ((data || []) as unknown as ProcedureRow[]).map(
-      mapProcedureRow,
-    ),
+    procedures: ((data || []) as unknown as ProcedureRow[])
+      .map(mapProcedureRow)
+      .filter((p) => p.isPublished !== false),
   };
 }
 
@@ -881,4 +952,166 @@ export async function incrementProcedureViewRpc(
   await supabase.rpc('increment_procedure_view', {
     p_procedure_id: procedureId,
   });
+}
+
+function isMissingProcedureLifecycleRpcError(rawError: unknown): boolean {
+  const code =
+    typeof rawError === 'object' &&
+    rawError !== null &&
+    'code' in rawError &&
+    typeof (rawError as { code?: unknown }).code === 'string'
+      ? (rawError as { code: string }).code
+      : '';
+  const msg =
+    typeof rawError === 'object' &&
+    rawError !== null &&
+    'message' in rawError &&
+    typeof (rawError as { message?: unknown }).message === 'string'
+      ? (rawError as { message: string }).message.toLowerCase()
+      : '';
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function takeDownProcedureRpc(
+  procedureId: number,
+  reason = '',
+): Promise<{
+  takenDownAt?: string;
+  takenDownBy?: string | null;
+  takedownReason?: string | null;
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: supabaseConfigError };
+  }
+
+  const cleanReason = reason.trim().slice(0, 500);
+  const { data, error } = await supabase.rpc('take_down_published_procedure', {
+    p_procedure_id: procedureId,
+    p_reason: cleanReason,
+  });
+
+  if (error) {
+    if (isMissingProcedureLifecycleRpcError(error)) {
+      return {
+        error:
+          'Taking down published procedures requires running migration 20261216_016_procedure_takedown_and_delete.sql in Supabase.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  const result = (data || {}) as {
+    taken_down_at?: string | null;
+    taken_down_by?: string | null;
+    takedown_reason?: string | null;
+  };
+  return {
+    takenDownAt: result.taken_down_at || new Date().toISOString(),
+    takenDownBy: result.taken_down_by ?? null,
+    takedownReason: result.takedown_reason ?? (cleanReason || null),
+  };
+}
+
+export async function restoreProcedureRpc(
+  procedureId: number,
+): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: supabaseConfigError };
+  }
+
+  const { error } = await supabase.rpc('restore_published_procedure', {
+    p_procedure_id: procedureId,
+  });
+
+  if (error) {
+    if (isMissingProcedureLifecycleRpcError(error)) {
+      return {
+        error:
+          'Restoring procedures requires running migration 20261216_016_procedure_takedown_and_delete.sql in Supabase.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  return {};
+}
+
+function isInternalStoragePath(path: unknown): path is string {
+  if (typeof path !== 'string') return false;
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return false;
+  }
+  return !trimmed.includes('..');
+}
+
+export async function deletePublishedProcedureRpc(
+  procedureId: number,
+): Promise<{
+  deletedId?: number;
+  deletedSubmissionId?: number | null;
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: supabaseConfigError };
+  }
+
+  const { data, error } = await supabase.rpc('delete_published_procedure', {
+    p_procedure_id: procedureId,
+  });
+
+  if (error) {
+    if (isMissingProcedureLifecycleRpcError(error)) {
+      return {
+        error:
+          'Deleting published procedures requires running migration 20261216_016_procedure_takedown_and_delete.sql in Supabase.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  const result = (data || {}) as {
+    deleted_id?: number;
+    deleted_submission_id?: number | null;
+    storage_path?: string | null;
+    thumbnail_path?: string | null;
+  };
+
+  // Best-effort cleanup of uploaded video & thumbnail objects (external embeds return null paths)
+  const cleanupTasks: Array<PromiseLike<unknown>> = [];
+  if (isInternalStoragePath(result.storage_path)) {
+    const cleanVideoPath = result.storage_path.trim();
+    cleanupTasks.push(
+      supabase.storage.from(PROCEDURE_VIDEO_BUCKET).remove([cleanVideoPath]),
+      supabase.storage.from('procedure-submissions').remove([cleanVideoPath]),
+    );
+  }
+  if (isInternalStoragePath(result.thumbnail_path)) {
+    const cleanThumbPath = result.thumbnail_path.trim();
+    cleanupTasks.push(
+      supabase.storage.from(PROCEDURE_THUMBNAIL_BUCKET).remove([cleanThumbPath]),
+      supabase.storage
+        .from(SUBMISSION_THUMBNAIL_BUCKET)
+        .remove([cleanThumbPath]),
+    );
+  }
+  if (cleanupTasks.length > 0) {
+    await Promise.allSettled(cleanupTasks);
+  }
+
+  return {
+    deletedId: result.deleted_id ?? procedureId,
+    deletedSubmissionId:
+      typeof result.deleted_submission_id === 'number'
+        ? result.deleted_submission_id
+        : null,
+  };
 }

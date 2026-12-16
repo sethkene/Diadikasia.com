@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   Check,
   Link2,
+  Mic,
   MoreHorizontal,
   Pencil,
   Reply,
@@ -20,7 +21,9 @@ import type {
   PersonCandidate,
   ProcedureVideo,
   ReelPost,
+  VoiceNoteDraft,
 } from '../types';
+import { formatVoiceDuration } from '../services/chat';
 import { triggerHaptic } from '../utils/native';
 import {
   ChatMessageActionSheet,
@@ -30,6 +33,10 @@ import {
   getEditBadgeInfo,
   isBeyondQuickEditWindow,
 } from './ChatMessageWidgets';
+import {
+  VoiceNoteBubblePlayer,
+  VoiceNoteRecorderBar,
+} from './ChatVoiceWidgets';
 import { UserAvatar } from './UserAvatar';
 
 const SWIPE_LOCK_PX = 8;
@@ -332,6 +339,17 @@ interface FriendsViewProps {
     text: string,
     replyTo?: ChatReplyRef,
   ) => Promise<boolean> | boolean | void;
+  onSendVoiceNote?: (
+    friendName: string,
+    draft: VoiceNoteDraft,
+    replyTo?: ChatReplyRef,
+  ) => Promise<boolean> | boolean | void;
+  onMarkVoicePlayed?: (friendName: string, messageId: number) => void;
+  onTranscribeVoiceNote?: (
+    friendName: string,
+    messageId: number,
+  ) => Promise<{ transcript?: string; error?: string }>;
+  transcribingMsgIds?: Set<number>;
   onEditMessage?: (
     friendName: string,
     messageId: number,
@@ -386,6 +404,10 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onCancelRequest,
   onCopyInviteLink,
   onSendMessage,
+  onSendVoiceNote,
+  onMarkVoicePlayed,
+  onTranscribeVoiceNote,
+  transcribingMsgIds,
   onEditMessage,
   onDeleteMessage,
   onToggleReaction,
@@ -399,6 +421,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 }) => {
   const [friendQuery, setFriendQuery] = useState('');
   const [draftMsg, setDraftMsg] = useState('');
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [activeAudioKey, setActiveAudioKey] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<ChatReplyRef | null>(null);
   const [editingTarget, setEditingTarget] = useState<{
     messageId: number;
@@ -506,6 +530,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   useEffect(() => {
     setReplyTarget(null);
     setEditingTarget(null);
+    setRecordingVoice(false);
+    setActiveAudioKey(null);
     setActionSheetMsgKey(null);
     setHighlightedMsgKey(null);
   }, [activeChat]);
@@ -543,6 +569,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const getMessagePreviewText = (m: ChatMessage): string => {
     if (m.deletedAt) return 'This message was deleted';
     if (m.type === 'text') return m.text;
+    if (m.type === 'voice') {
+      return `Voice note · ${formatVoiceDuration(m.durationSec)}`;
+    }
     if (m.type === 'post') {
       const post = posts.find((p) => p.id === m.pid);
       return `Shared reel: ${
@@ -599,6 +628,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       return;
     }
     setReplyTarget(null);
+    setRecordingVoice(false);
     setEditingTarget({
       messageId: m.id,
       originalText: m.text,
@@ -695,6 +725,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       setDraftMsg('');
       setReplyTarget(null);
     }
+  };
+
+  const handleSendVoice = async (draft: VoiceNoteDraft) => {
+    if (!activeChat || !onSendVoiceNote || chatSending) return false;
+    const attachedReply = replyTarget || undefined;
+    const result = await onSendVoiceNote(activeChat, draft, attachedReply);
+    if (result !== false) {
+      setRecordingVoice(false);
+      setReplyTarget(null);
+      return true;
+    }
+    return false;
   };
 
   const renderMessageMeta = (
@@ -870,6 +912,92 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 </button>
               )}
               <div className="whitespace-pre-wrap break-words">{m.text}</div>
+              {renderMessageMeta(m, isLastOutgoing, m.me)}
+            </div>
+            {renderReactions()}
+          </div>
+        </SwipeableMessageRow>
+      );
+    }
+
+    if (m.type === 'voice') {
+      const replyAuthor = m.replyTo
+        ? resolveReplyAuthorLabel(m.replyTo, friend)
+        : '';
+      const audioKey = `${isMobileOverlay ? 'm' : 'd'}:${msgKey}`;
+      const isTranscribing = Boolean(
+        m.id !== undefined && transcribingMsgIds?.has(m.id),
+      );
+
+      return (
+        <SwipeableMessageRow
+          key={msgKey}
+          isMe={m.me}
+          highlighted={isHighlighted}
+          rowRef={registerRowRef}
+          onReply={() => handleStartReply(m, friend)}
+          onOpenActions={() => setActionSheetMsgKey(msgKey)}
+        >
+          <div
+            className={`max-w-[86%] flex flex-col ${
+              m.me ? 'items-end' : 'items-start'
+            }`}
+          >
+            <div
+              className={`w-fit max-w-full px-3 py-2.5 rounded-2xl text-sm ${
+                m.me
+                  ? 'bg-teal-600 text-white rounded-br-xs'
+                  : 'bg-white/95 dark:bg-[#122b3d] border border-teal-900/10 dark:border-teal-300/15 text-slate-900 dark:text-slate-100 rounded-bl-xs'
+              }`}
+            >
+              {m.replyTo && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleJumpToQuotedMessage(m.replyTo!, isMobileOverlay)
+                  }
+                  className={`w-full text-left rounded-xl px-2.5 py-1.5 mb-2 transition-colors border ${
+                    m.me
+                      ? 'bg-teal-700/55 hover:bg-teal-700/75 border-white/15 text-teal-50'
+                      : 'bg-teal-50/75 dark:bg-[#0b1d2a] hover:bg-teal-100/70 dark:hover:bg-[#153145] border-teal-900/10 dark:border-teal-300/15 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center gap-1 text-[11px] font-bold truncate ${
+                      m.me ? 'text-teal-100' : 'text-teal-700 dark:text-teal-300'
+                    }`}
+                  >
+                    <Reply className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{replyAuthor}</span>
+                  </div>
+                  <div
+                    className={`text-xs line-clamp-2 mt-0.5 break-words ${
+                      m.me ? 'text-white/90' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {m.replyTo.text}
+                  </div>
+                </button>
+              )}
+
+              <VoiceNoteBubblePlayer
+                message={m}
+                audioKey={audioKey}
+                activeAudioKey={activeAudioKey}
+                onActivateAudio={setActiveAudioKey}
+                onMarkPlayed={
+                  onMarkVoicePlayed
+                    ? (messageId) => onMarkVoicePlayed(friend.name, messageId)
+                    : undefined
+                }
+                onTranscribe={
+                  onTranscribeVoiceNote && m.id !== undefined
+                    ? () => onTranscribeVoiceNote(friend.name, m.id!)
+                    : undefined
+                }
+                transcribing={isTranscribing}
+              />
+
               {renderMessageMeta(m, isLastOutgoing, m.me)}
             </div>
             {renderReactions()}
@@ -1111,8 +1239,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 <span>Editing message</span>
                 <span className="font-normal text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {isBeyondQuickEditWindow(editingTarget.createdAt)
-                    ? 'Over 5 min · will show edit time'
-                    : 'Within 5 min · will show Edited'}
+                    ? 'Over 5 min · will show Edited'
+                    : 'Within 5 min · no Edited label'}
                 </span>
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
@@ -1153,54 +1281,81 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         </div>
       ) : null}
 
-      <form
-        onSubmit={handleSend}
-        className="bg-white/80 dark:bg-[#0c202e]/95 border-t border-teal-900/10 dark:border-teal-300/15 p-3 flex items-center gap-2 shrink-0"
-      >
-        <input
-          ref={isMobileOverlay ? mobileInputRef : desktopInputRef}
-          type="text"
-          value={draftMsg}
-          onChange={(e) => setDraftMsg(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              if (editingTarget) {
-                e.preventDefault();
-                handleCancelEdit();
-              } else if (replyTarget) {
-                e.preventDefault();
-                setReplyTarget(null);
-              }
-            }
-          }}
-          disabled={chatSending || savingEdit}
-          placeholder={
-            editingTarget
-              ? 'Update your message…'
-              : replyTarget
-              ? `Reply to ${resolveReplyAuthorLabel(replyTarget, friend)}…`
-              : 'Message'
-          }
-          className="flex-1 border border-teal-900/15 dark:border-teal-300/20 bg-white/90 dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60"
+      {recordingVoice && !editingTarget && onSendVoiceNote ? (
+        <VoiceNoteRecorderBar
+          sending={chatSending}
+          onCancel={() => setRecordingVoice(false)}
+          onSend={handleSendVoice}
         />
-        <button
-          type="submit"
-          disabled={chatSending || savingEdit || !draftMsg.trim()}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold text-sm min-h-[44px] transition-colors"
+      ) : (
+        <form
+          onSubmit={handleSend}
+          className="bg-white/80 dark:bg-[#0c202e]/95 border-t border-teal-900/10 dark:border-teal-300/15 p-3 flex items-center gap-2 shrink-0"
         >
-          {editingTarget ? (
-            <>
-              <Check className="w-4 h-4" />
-              <span>{savingEdit ? 'Saving…' : 'Save'}</span>
-            </>
+          <input
+            ref={isMobileOverlay ? mobileInputRef : desktopInputRef}
+            type="text"
+            value={draftMsg}
+            onChange={(e) => setDraftMsg(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                if (editingTarget) {
+                  e.preventDefault();
+                  handleCancelEdit();
+                } else if (replyTarget) {
+                  e.preventDefault();
+                  setReplyTarget(null);
+                }
+              }
+            }}
+            disabled={chatSending || savingEdit}
+            placeholder={
+              editingTarget
+                ? 'Update your message…'
+                : replyTarget
+                ? `Reply to ${resolveReplyAuthorLabel(replyTarget, friend)}…`
+                : 'Message'
+            }
+            className="flex-1 border border-teal-900/15 dark:border-teal-300/20 bg-white/90 dark:bg-[#091924] text-slate-900 dark:text-slate-100 rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-60"
+          />
+
+          {!editingTarget && !draftMsg.trim() && onSendVoiceNote ? (
+            <button
+              type="button"
+              disabled={chatSending}
+              onClick={() => {
+                void triggerHaptic('light');
+                setActiveAudioKey(null);
+                setRecordingVoice(true);
+              }}
+              aria-label="Record voice note"
+              title="Record a voice note (up to 5 minutes)"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold text-sm min-h-[44px] shrink-0 transition-colors"
+            >
+              <Mic className="w-4 h-4" />
+              <span className="hidden sm:inline">Voice</span>
+            </button>
           ) : (
-            <>
-              <Send className="w-4 h-4" />
-              <span>{chatSending ? 'Sending…' : 'Send'}</span>
-            </>
+            <button
+              type="submit"
+              disabled={chatSending || savingEdit || !draftMsg.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-semibold text-sm min-h-[44px] transition-colors"
+            >
+              {editingTarget ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>{savingEdit ? 'Saving…' : 'Save'}</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>{chatSending ? 'Sending…' : 'Send'}</span>
+                </>
+              )}
+            </button>
           )}
-        </button>
-      </form>
+        </form>
+      )}
     </div>
   );
 
@@ -1534,6 +1689,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   ? 'No messages yet'
                   : lastMsg.deletedAt
                   ? 'This message was deleted'
+                  : lastMsg.type === 'voice'
+                  ? `Voice note · ${formatVoiceDuration(lastMsg.durationSec)}`
                   : lastMsg.type === 'invite'
                   ? 'Study invite'
                   : lastMsg.type === 'post'
@@ -1674,8 +1831,14 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           onReply={() => handleStartReply(actionSheetMsg, selectedFriend)}
           onEdit={() => handleStartEdit(actionSheetMsg)}
           onCopy={() => {
-            if (actionSheetMsg.type === 'text' && !actionSheetMsg.deletedAt) {
+            if (actionSheetMsg.deletedAt) return;
+            if (actionSheetMsg.type === 'text') {
               onCopyMessageText?.(actionSheetMsg.text);
+            } else if (
+              actionSheetMsg.type === 'voice' &&
+              actionSheetMsg.transcript
+            ) {
+              onCopyMessageText?.(actionSheetMsg.transcript);
             }
           }}
           onDelete={() => {

@@ -63,6 +63,7 @@ import type {
   MainTab,
   NewPostForm,
   NotificationItem,
+  VoiceNoteDraft,
   PersonCandidate,
   PracticeMilestone,
   PracticeSession,
@@ -156,15 +157,19 @@ import {
 import {
   addProcedureCommentInSupabase,
   backfillMissingProcedureThumbnails,
+  deletePublishedProcedureRpc,
   fetchMyProcedureLikes,
   fetchMyProcedureProgress,
   fetchMySavedProcedureIds,
   fetchProcedureComments,
   fetchPublishedProcedures,
+  fetchTakenDownProcedures,
   incrementProcedureViewRpc,
   queryPublishedProcedures,
+  restoreProcedureRpc,
   setProcedureLikeInSupabase,
   setSavedProcedureInSupabase,
+  takeDownProcedureRpc,
   upsertProcedureProgressInSupabase,
 } from './services/procedures';
 import {
@@ -178,6 +183,7 @@ import {
 } from './services/friends';
 import {
   acceptStudyInviteInSupabase,
+  clearVoiceNoteUrlCache,
   deleteChatMessageInSupabase,
   editChatMessageInSupabase,
   fetchAllChatsFromSupabase,
@@ -185,9 +191,12 @@ import {
   mapChatRowToMessage,
   markConversationAsReadInSupabase,
   markMessagesAsDeliveredInSupabase,
+  markVoiceNoteAsPlayedInSupabase,
   sendChatMessageInSupabase,
+  sendVoiceNoteInSupabase,
   subscribeToChatMessages,
   toggleChatMessageReactionInSupabase,
+  transcribeVoiceNote,
 } from './services/chat';
 import {
   fetchNotificationsFromSupabase,
@@ -320,6 +329,8 @@ export default function App() {
   const [videos, setVideos] = useState<ProcedureVideo[]>(() =>
     isSupabaseConfigured ? [] : readStored(STORAGE_KEYS.videos, INITIAL_VIDEOS),
   );
+  const [takenDownVideos, setTakenDownVideos] = useState<ProcedureVideo[]>([]);
+  const [busyProcedureId, setBusyProcedureId] = useState<number | null>(null);
   const [libraryVideos, setLibraryVideos] = useState<ProcedureVideo[]>([]);
   const [proceduresLoading, setProceduresLoading] = useState<boolean>(
     isSupabaseConfigured,
@@ -433,6 +444,12 @@ export default function App() {
   const [busyChatMsgIds, setBusyChatMsgIds] = useState<Set<number>>(
     () => new Set(),
   );
+  const [transcribingMsgIds, setTranscribingMsgIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const localVoiceBlobsRef = useRef<
+    Map<number, { blob: Blob; mimeType: string }>
+  >(new Map());
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     isSupabaseConfigured
       ? []
@@ -883,6 +900,7 @@ export default function App() {
           subsRes,
           reportsRes,
           procsRes,
+          takenDownRes,
           savedRes,
           progressRes,
           likesRes,
@@ -910,6 +928,12 @@ export default function App() {
                 error: undefined as string | undefined,
               }),
           fetchPublishedProcedures(),
+          canSeeSubmissions
+            ? fetchTakenDownProcedures()
+            : Promise.resolve({
+                procedures: [] as ProcedureVideo[],
+                error: undefined as string | undefined,
+              }),
           fetchMySavedProcedureIds(activeUser.id),
           fetchMyProcedureProgress(activeUser.id),
           fetchMyProcedureLikes(activeUser.id),
@@ -1015,6 +1039,14 @@ export default function App() {
           setVideos(applyLikedBaseline(procsRes.procedures, nextLikedSet));
           setExtraViews({});
           setProceduresReloadSeq((n) => n + 1);
+        }
+
+        if (!takenDownRes.error) {
+          setTakenDownVideos(
+            applyLikedBaseline(takenDownRes.procedures, nextLikedSet),
+          );
+        } else {
+          setTakenDownVideos([]);
         }
 
         if (reelsRes.error) {
@@ -1248,6 +1280,8 @@ export default function App() {
       setSubmissionsQueue([]);
       setReports([]);
       setVideos([]);
+      setTakenDownVideos([]);
+      setBusyProcedureId(null);
       setLibraryVideos([]);
       setProceduresError(null);
       setPosts([]);
@@ -1287,6 +1321,9 @@ export default function App() {
       setChatsError(null);
       setChatSending(false);
       setBusyChatMsgIds(new Set());
+      setTranscribingMsgIds(new Set());
+      localVoiceBlobsRef.current.clear();
+      clearVoiceNoteUrlCache();
       seenChatMsgIdsRef.current.clear();
       setNotifications([]);
       setMyFeedback([]);
@@ -1732,7 +1769,9 @@ export default function App() {
             const nextDeliveredAt =
               row.delivered_at ??
               m.deliveredAt ??
-              (row.read_at ? row.read_at : null);
+              (row.read_at ? row.read_at : row.played_at ?? null);
+            const nextReadAt = row.read_at ?? row.played_at ?? m.readAt ?? null;
+            const nextPlayedAt = row.played_at ?? m.playedAt ?? null;
             const nextDeletedAt = row.deleted_at ?? m.deletedAt ?? null;
             const nextEditedAt = row.edited_at ?? m.editedAt ?? null;
             const nextEditCount =
@@ -1743,7 +1782,8 @@ export default function App() {
             const baseUpdated = {
               ...m,
               deliveredAt: nextDeliveredAt,
-              readAt: row.read_at,
+              readAt: nextReadAt,
+              playedAt: nextPlayedAt,
               editedAt: nextEditedAt,
               editCount: nextEditCount,
               deletedAt: nextDeletedAt,
@@ -1762,6 +1802,26 @@ export default function App() {
                 ...baseUpdated,
                 text:
                   typeof row.body === 'string' ? row.body : baseUpdated.text,
+              };
+            }
+
+            if (baseUpdated.type === 'voice') {
+              if (nextDeletedAt) {
+                return {
+                  ...baseUpdated,
+                  audioPath: null,
+                  audioUrl: null,
+                  audioMime: null,
+                  transcript: null,
+                  replyTo: undefined,
+                };
+              }
+              return {
+                ...baseUpdated,
+                transcript:
+                  typeof row.audio_transcript === 'string'
+                    ? row.audio_transcript
+                    : baseUpdated.transcript ?? null,
               };
             }
 
@@ -2176,6 +2236,8 @@ export default function App() {
       setSubmissionsQueue([]);
       setReports([]);
       setVideos([]);
+      setTakenDownVideos([]);
+      setBusyProcedureId(null);
       setLibraryVideos([]);
       setProceduresError(null);
       setPosts([]);
@@ -2209,6 +2271,9 @@ export default function App() {
       setSentRequests([]);
       setChats({});
       setUnreadCounts({});
+      setTranscribingMsgIds(new Set());
+      localVoiceBlobsRef.current.clear();
+      clearVoiceNoteUrlCache();
       setNotifications([]);
       setMyFeedback([]);
       setMyFeedbackError(null);
@@ -2482,19 +2547,26 @@ export default function App() {
   const openProcedure = (videoId: number, initialTab: DetailTab = 'watch') => {
     const target =
       videos.find((v) => v.id === videoId) ||
-      libraryVideos.find((v) => v.id === videoId);
+      libraryVideos.find((v) => v.id === videoId) ||
+      takenDownVideos.find((v) => v.id === videoId);
     if (!target) return;
     setOpenVideoId(videoId);
     setDetailTab(initialTab);
     setPracticeSession(createPracticeSession(target));
-    setExtraViews((prev) => ({
-      ...prev,
-      [videoId]: (prev[videoId] || 0) + 1,
-    }));
-    if (isSupabaseConfigured) {
-      void incrementProcedureViewRpc(videoId);
+    if (target.isPublished !== false) {
+      setExtraViews((prev) => ({
+        ...prev,
+        [videoId]: (prev[videoId] || 0) + 1,
+      }));
+      if (isSupabaseConfigured) {
+        void incrementProcedureViewRpc(videoId);
+      }
+      boostAffinity(
+        target.discipline,
+        target.category,
+        initialTab === 'practice' ? 2 : 1,
+      );
     }
-    boostAffinity(target.discipline, target.category, initialTab === 'practice' ? 2 : 1);
   };
 
   const toggleSaveVideo = (videoId: number) => {
@@ -3362,6 +3434,228 @@ export default function App() {
     } else {
       showToast('Rejected. The contributor is notified.');
     }
+  };
+
+  const handleTakeDownProcedure = async (
+    procedureId: number,
+    reason: string,
+  ): Promise<boolean> => {
+    if (busyProcedureId !== null) return false;
+    const target =
+      videos.find((v) => v.id === procedureId) ||
+      libraryVideos.find((v) => v.id === procedureId);
+    const cleanReason = reason.trim().slice(0, 500);
+
+    if (isSupabaseConfigured) {
+      setBusyProcedureId(procedureId);
+      try {
+        const res = await takeDownProcedureRpc(procedureId, cleanReason);
+        if (res.error) {
+          showToast(res.error);
+          return false;
+        }
+        setVideos((prev) => prev.filter((v) => v.id !== procedureId));
+        setLibraryVideos((prev) => prev.filter((v) => v.id !== procedureId));
+        if (target) {
+          const updated: ProcedureVideo = {
+            ...target,
+            isPublished: false,
+            takenDownAt: res.takenDownAt || new Date().toISOString(),
+            takenDownBy: res.takenDownBy ?? user.id ?? null,
+            takedownReason: res.takedownReason ?? (cleanReason || null),
+          };
+          setTakenDownVideos((prev) => [
+            updated,
+            ...prev.filter((v) => v.id !== procedureId),
+          ]);
+        }
+        setProceduresReloadSeq((n) => n + 1);
+        showToast('Procedure taken down and hidden from learners.');
+        return true;
+      } finally {
+        setBusyProcedureId(null);
+      }
+    }
+
+    if (!target) return false;
+    const isAuthor = Boolean(
+      user.id
+        ? target.authorId === user.id
+        : Boolean(user.name) &&
+          target.instructor.toLowerCase().includes(user.name.toLowerCase()),
+    );
+    if (!canReviewVideos && !isAuthor) {
+      showToast('You do not have permission to take down this procedure.');
+      return false;
+    }
+
+    const updated: ProcedureVideo = {
+      ...target,
+      isPublished: false,
+      takenDownAt: new Date().toISOString(),
+      takenDownBy: user.id || user.email || null,
+      takedownReason: cleanReason || null,
+    };
+    setVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setLibraryVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setTakenDownVideos((prev) => [
+      updated,
+      ...prev.filter((v) => v.id !== procedureId),
+    ]);
+    showToast('Procedure taken down and hidden from learners.');
+    return true;
+  };
+
+  const handleRestoreProcedure = async (
+    procedureId: number,
+  ): Promise<boolean> => {
+    if (busyProcedureId !== null) return false;
+    const target = takenDownVideos.find((v) => v.id === procedureId);
+
+    if (isSupabaseConfigured) {
+      setBusyProcedureId(procedureId);
+      try {
+        const res = await restoreProcedureRpc(procedureId);
+        if (res.error) {
+          showToast(res.error);
+          return false;
+        }
+        setTakenDownVideos((prev) => prev.filter((v) => v.id !== procedureId));
+        if (target) {
+          const restored: ProcedureVideo = {
+            ...target,
+            isPublished: true,
+            takenDownAt: null,
+            takenDownBy: null,
+            takedownReason: null,
+          };
+          setVideos((prev) =>
+            [...prev.filter((v) => v.id !== procedureId), restored].sort(
+              (a, b) => a.id - b.id,
+            ),
+          );
+        }
+        setProceduresReloadSeq((n) => n + 1);
+        showToast('Procedure restored to the library.');
+        return true;
+      } finally {
+        setBusyProcedureId(null);
+      }
+    }
+
+    if (!target) return false;
+    const actorKey = user.id || user.email || '';
+    if (
+      !canReviewVideos &&
+      target.takenDownBy &&
+      target.takenDownBy !== actorKey
+    ) {
+      showToast(
+        'This procedure was taken down by an administrator and can only be restored by an admin.',
+      );
+      return false;
+    }
+
+    const restored: ProcedureVideo = {
+      ...target,
+      isPublished: true,
+      takenDownAt: null,
+      takenDownBy: null,
+      takedownReason: null,
+    };
+    setTakenDownVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setVideos((prev) =>
+      [...prev.filter((v) => v.id !== procedureId), restored].sort(
+        (a, b) => a.id - b.id,
+      ),
+    );
+    showToast('Procedure restored to the library.');
+    return true;
+  };
+
+  const handleDeleteProcedure = async (
+    procedureId: number,
+  ): Promise<boolean> => {
+    if (busyProcedureId !== null) return false;
+    const target =
+      videos.find((v) => v.id === procedureId) ||
+      libraryVideos.find((v) => v.id === procedureId) ||
+      takenDownVideos.find((v) => v.id === procedureId);
+
+    let deletedSubmissionId: number | null = target?.submissionId ?? null;
+
+    if (isSupabaseConfigured) {
+      setBusyProcedureId(procedureId);
+      try {
+        const res = await deletePublishedProcedureRpc(procedureId);
+        if (res.error) {
+          showToast(res.error);
+          return false;
+        }
+        if (typeof res.deletedSubmissionId === 'number') {
+          deletedSubmissionId = res.deletedSubmissionId;
+        }
+      } finally {
+        setBusyProcedureId(null);
+      }
+    } else if (target) {
+      const isAuthor = Boolean(
+        user.id
+          ? target.authorId === user.id
+          : Boolean(user.name) &&
+            target.instructor.toLowerCase().includes(user.name.toLowerCase()),
+      );
+      if (!canReviewVideos && !isAuthor) {
+        showToast('You do not have permission to delete this procedure.');
+        return false;
+      }
+    }
+
+    setVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setLibraryVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setTakenDownVideos((prev) => prev.filter((v) => v.id !== procedureId));
+    setSavedIds((prev) => {
+      if (!prev.has(procedureId)) return prev;
+      const next = new Set(prev);
+      next.delete(procedureId);
+      return next;
+    });
+    serverLikedProcIdsRef.current.delete(procedureId);
+    setLikedKeys((prev) => {
+      if (!prev.has(`v${procedureId}`)) return prev;
+      const next = new Set(prev);
+      next.delete(`v${procedureId}`);
+      return next;
+    });
+    setCompletedStepsMap((prev) => {
+      if (!(procedureId in prev)) return prev;
+      const next = { ...prev };
+      delete next[procedureId];
+      return next;
+    });
+    setExtraViews((prev) => {
+      if (!(procedureId in prev)) return prev;
+      const next = { ...prev };
+      delete next[procedureId];
+      return next;
+    });
+    setVideoComments((prev) => {
+      if (!(procedureId in prev)) return prev;
+      const next = { ...prev };
+      delete next[procedureId];
+      return next;
+    });
+    if (deletedSubmissionId !== null) {
+      setSubmissionsQueue((prev) =>
+        prev.filter((s) => s.id !== deletedSubmissionId),
+      );
+    }
+    if (openVideoId === procedureId) {
+      setOpenVideoId(null);
+    }
+    setProceduresReloadSeq((n) => n + 1);
+    showToast('Procedure permanently deleted.');
+    return true;
   };
 
   // Instructor Application & Admin RBAC handlers
@@ -4556,6 +4850,179 @@ export default function App() {
     }
   };
 
+  const handleSendVoiceNote = async (
+    friendName: string,
+    draft: VoiceNoteDraft,
+    replyTo?: ChatReplyRef,
+  ): Promise<boolean> => {
+    const friend = friends.find((f) => f.name === friendName);
+
+    if (!isSupabaseConfigured) {
+      const localId = Date.now();
+      const localUrl = URL.createObjectURL(draft.blob);
+      localVoiceBlobsRef.current.set(localId, {
+        blob: draft.blob,
+        mimeType: draft.mimeType,
+      });
+      setChats((prev) => ({
+        ...prev,
+        [friendName]: [
+          ...(prev[friendName] || []),
+          {
+            id: localId,
+            me: true,
+            type: 'voice',
+            audioUrl: localUrl,
+            audioMime: draft.mimeType,
+            durationSec: draft.durationSec,
+            waveform: draft.waveform,
+            ...(replyTo ? { replyTo } : {}),
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }));
+      return true;
+    }
+
+    if (!user.id || !friend?.id) {
+      showToast('You can only send voice notes to confirmed friends.');
+      return false;
+    }
+
+    setChatSending(true);
+    try {
+      const { message, error } = await sendVoiceNoteInSupabase({
+        senderId: user.id,
+        recipientId: friend.id,
+        blob: draft.blob,
+        mimeType: draft.mimeType,
+        durationSec: draft.durationSec,
+        waveform: draft.waveform,
+        replyTo,
+      });
+      if (error || !message) {
+        showToast(error || 'Unable to send voice note.');
+        return false;
+      }
+
+      if (typeof message.id === 'number') {
+        seenChatMsgIdsRef.current.add(message.id);
+      }
+      setChats((prev) => {
+        const list = prev[friendName] || [];
+        if (message.id && list.some((m) => m.id === message.id)) return prev;
+        return {
+          ...prev,
+          [friendName]: [...list, message],
+        };
+      });
+      return true;
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const handleMarkVoicePlayed = (friendName: string, messageId: number) => {
+    const nowIso = new Date().toISOString();
+    setChats((prev) => {
+      const list = prev[friendName];
+      if (!list) return prev;
+      return {
+        ...prev,
+        [friendName]: list.map((m) =>
+          m.id === messageId && m.type === 'voice' && !m.me && !m.playedAt
+            ? {
+                ...m,
+                playedAt: nowIso,
+                readAt: m.readAt || nowIso,
+                deliveredAt: m.deliveredAt || nowIso,
+              }
+            : m,
+        ),
+      };
+    });
+
+    if (!isSupabaseConfigured || !user.id) return;
+
+    void markVoiceNoteAsPlayedInSupabase(messageId, user.id).then((res) => {
+      if (!res.playedAt) return;
+      setChats((prev) => {
+        const list = prev[friendName];
+        if (!list) return prev;
+        return {
+          ...prev,
+          [friendName]: list.map((m) =>
+            m.id === messageId && m.type === 'voice'
+              ? {
+                  ...m,
+                  playedAt: res.playedAt ?? m.playedAt,
+                  readAt: res.readAt ?? m.readAt,
+                  deliveredAt: res.deliveredAt ?? m.deliveredAt,
+                }
+              : m,
+          ),
+        };
+      });
+    });
+  };
+
+  const handleTranscribeVoiceNote = async (
+    friendName: string,
+    messageId: number,
+  ): Promise<{ transcript?: string; error?: string }> => {
+    const currentList = chatsRef.current[friendName] || [];
+    const target = currentList.find((m) => m.id === messageId);
+    if (!target || target.type !== 'voice' || target.deletedAt) {
+      return { error: 'Voice note is no longer available.' };
+    }
+    if (target.transcript && target.transcript.trim()) {
+      return { transcript: target.transcript };
+    }
+
+    setTranscribingMsgIds((prev) => {
+      const next = new Set(prev);
+      next.add(messageId);
+      return next;
+    });
+
+    try {
+      const localAudio = localVoiceBlobsRef.current.get(messageId);
+      const res = await transcribeVoiceNote({
+        messageId,
+        audioBlob: localAudio?.blob,
+        mimeType: localAudio?.mimeType || target.audioMime || undefined,
+      });
+
+      if (res.error) {
+        return { error: res.error };
+      }
+
+      const finalTranscript = (res.transcript || '').trim();
+      if (finalTranscript) {
+        setChats((prev) => {
+          const list = prev[friendName];
+          if (!list) return prev;
+          return {
+            ...prev,
+            [friendName]: list.map((m) =>
+              m.id === messageId && m.type === 'voice'
+                ? { ...m, transcript: finalTranscript }
+                : m,
+            ),
+          };
+        });
+      }
+
+      return { transcript: finalTranscript };
+    } finally {
+      setTranscribingMsgIds((prev) => {
+        const next = new Set(prev);
+        next.delete(messageId);
+        return next;
+      });
+    }
+  };
+
   const handleEditChatMessage = async (
     friendName: string,
     messageId: number,
@@ -4664,6 +5131,16 @@ export default function App() {
           if (base.type === 'text') {
             return { ...base, text: '', replyTo: undefined };
           }
+          if (base.type === 'voice') {
+            return {
+              ...base,
+              audioPath: null,
+              audioUrl: null,
+              audioMime: null,
+              transcript: null,
+              replyTo: undefined,
+            };
+          }
           if (base.type === 'invite') {
             return { ...base, note: '' };
           }
@@ -4673,6 +5150,7 @@ export default function App() {
     });
 
     if (!isSupabaseConfigured) {
+      localVoiceBlobsRef.current.delete(messageId);
       showToast('Message deleted.');
       return true;
     }
@@ -4682,7 +5160,11 @@ export default function App() {
       return false;
     }
 
-    const res = await deleteChatMessageInSupabase(messageId, user.id);
+    const res = await deleteChatMessageInSupabase(
+      messageId,
+      user.id,
+      original.type === 'voice' ? original.audioPath : undefined,
+    );
     if (res.error) {
       setChats((prev) => {
         const list = prev[friendName];
@@ -5358,8 +5840,28 @@ export default function App() {
     openVideoId !== null
       ? videos.find((v) => v.id === openVideoId) ||
         libraryVideos.find((v) => v.id === openVideoId) ||
+        takenDownVideos.find((v) => v.id === openVideoId) ||
         null
       : null;
+
+  const isOpenVideoAuthor = Boolean(
+    openVideo &&
+      (user.id
+        ? openVideo.authorId === user.id
+        : Boolean(user.name) &&
+          openVideo.instructor
+            .toLowerCase()
+            .includes(user.name.toLowerCase())),
+  );
+  const canManageOpenVideo = Boolean(
+    openVideo && (canReviewVideos || isOpenVideoAuthor),
+  );
+  const canRestoreOpenVideo = Boolean(
+    openVideo &&
+      (canReviewVideos ||
+        (isOpenVideoAuthor &&
+          (!openVideo.takenDownBy || openVideo.takenDownBy === user.id))),
+  );
 
   const showLibraryFilters = activeTab === 'home' || activeTab === 'explore';
 
@@ -5872,6 +6374,10 @@ export default function App() {
             onCancelRequest={handleCancelFriendRequest}
             onCopyInviteLink={handleCopyInviteLink}
             onSendMessage={handleSendMessage}
+            onSendVoiceNote={handleSendVoiceNote}
+            onMarkVoicePlayed={handleMarkVoicePlayed}
+            onTranscribeVoiceNote={handleTranscribeVoiceNote}
+            transcribingMsgIds={transcribingMsgIds}
             onEditMessage={handleEditChatMessage}
             onDeleteMessage={handleDeleteChatMessage}
             onToggleReaction={handleToggleChatReaction}
@@ -5899,6 +6405,7 @@ export default function App() {
             reports={reports}
             posts={posts}
             videos={videos}
+            takenDownVideos={takenDownVideos}
             savedVideos={savedVideos}
             extraViews={extraViews}
             completedStepsMap={completedStepsMap}
@@ -5913,6 +6420,10 @@ export default function App() {
             onChangeTheme={handleChangeTheme}
             onClearRejectedSubmission={handleClearRejectedSubmission}
             onClearAllRejectedSubmissions={handleClearAllRejectedSubmissions}
+            busyProcedureId={busyProcedureId}
+            onTakeDownProcedure={handleTakeDownProcedure}
+            onRestoreProcedure={handleRestoreProcedure}
+            onDeleteProcedure={handleDeleteProcedure}
             onUpdateClinicalTitle={handleUpdateClinicalTitle}
             onUploadAvatar={handleUploadAvatar}
             onRemoveAvatar={handleRemoveAvatar}
@@ -6029,6 +6540,12 @@ export default function App() {
             })
           }
           shareEnabled={shareEnabled}
+          canManageProcedure={canManageOpenVideo}
+          canRestoreProcedure={canRestoreOpenVideo}
+          procedureActionBusy={busyProcedureId === openVideo.id}
+          onTakeDownProcedure={handleTakeDownProcedure}
+          onRestoreProcedure={handleRestoreProcedure}
+          onDeleteProcedure={handleDeleteProcedure}
         />
       )}
 
