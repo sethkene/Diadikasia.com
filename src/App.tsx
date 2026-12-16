@@ -199,6 +199,15 @@ import {
   transcribeVoiceNote,
 } from './services/chat';
 import {
+  FRIEND_ACTIVITY_TTL_MS,
+  createChatActivityManager,
+  formatLastSeenRelative,
+  subscribeToOnlinePresence,
+  type ChatActivityManager,
+  type FriendChatActivity,
+  type OutgoingChatActivityState,
+} from './services/presence';
+import {
   fetchNotificationsFromSupabase,
   updateNotificationStatusInSupabase,
   markAllNotificationsAsReadInSupabase,
@@ -450,6 +459,17 @@ export default function App() {
   const localVoiceBlobsRef = useRef<
     Map<number, { blob: Blob; mimeType: string }>
   >(new Map());
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [lastSeenByUserId, setLastSeenByUserId] = useState<
+    Record<string, number>
+  >({});
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const [friendActivities, setFriendActivities] = useState<
+    Record<string, FriendChatActivity>
+  >({});
+  const chatActivityMgrRef = useRef<ChatActivityManager | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     isSupabaseConfigured
       ? []
@@ -531,10 +551,37 @@ export default function App() {
   activeChatRef.current = activeChat;
   const activeTabRef = useRef<MainTab>(activeTab);
   activeTabRef.current = activeTab;
-  const friendsRef = useRef<Friend[]>(friends);
-  friendsRef.current = friends;
+  const friendsWithPresence = useMemo(() => {
+    if (!isSupabaseConfigured) return friends;
+    return friends.map((f) => {
+      const isOnline = Boolean(f.id && onlineUserIds.has(f.id));
+      const lastSeenTs = f.id ? lastSeenByUserId[f.id] : undefined;
+      return {
+        ...f,
+        online: isOnline,
+        lastSeen:
+          !isOnline && lastSeenTs
+            ? formatLastSeenRelative(lastSeenTs, presenceNowMs)
+            : isOnline
+            ? undefined
+            : f.lastSeen,
+      };
+    });
+  }, [friends, onlineUserIds, lastSeenByUserId, presenceNowMs]);
+
+  const friendsRef = useRef<Friend[]>(friendsWithPresence);
+  friendsRef.current = friendsWithPresence;
   const chatsRef = useRef<Record<string, ChatMessage[]>>(chats);
   chatsRef.current = chats;
+
+  const handleChatActivityChange = useCallback(
+    (friendName: string, state: OutgoingChatActivityState) => {
+      const friend = friendsRef.current.find((f) => f.name === friendName);
+      if (!friend?.id) return;
+      chatActivityMgrRef.current?.sendActivity(friend.id, state);
+    },
+    [],
+  );
   const seenChatMsgIdsRef = useRef<Set<number>>(new Set());
   const retriedPendingChatRef = useRef<string | null>(null);
   const handleSelectChatRef = useRef<
@@ -1324,6 +1371,11 @@ export default function App() {
       setTranscribingMsgIds(new Set());
       localVoiceBlobsRef.current.clear();
       clearVoiceNoteUrlCache();
+      chatActivityMgrRef.current?.dispose();
+      chatActivityMgrRef.current = null;
+      setOnlineUserIds(new Set());
+      setLastSeenByUserId({});
+      setFriendActivities({});
       seenChatMsgIdsRef.current.clear();
       setNotifications([]);
       setMyFeedback([]);
@@ -1683,6 +1735,134 @@ export default function App() {
     refreshDiscoverPeopleState,
   ]);
 
+  const hasActiveFriendActivity = Object.keys(friendActivities).length > 0;
+  const hasLastSeenEntries = Object.keys(lastSeenByUserId).length > 0;
+
+  // Subscribe to real-time Online / Last seen presence across confirmed friends
+  useEffect(() => {
+    if (screen !== 'app' || !isSupabaseConfigured || !user.id) {
+      setOnlineUserIds(new Set());
+      return;
+    }
+
+    return subscribeToOnlinePresence(user.id, user.role, {
+      onSync: (nextOnlineIds, leftUserIds) => {
+        setOnlineUserIds(nextOnlineIds);
+        if (leftUserIds.length > 0) {
+          const leftAt = Date.now();
+          setLastSeenByUserId((prev) => {
+            const next = { ...prev };
+            for (const uid of leftUserIds) {
+              next[uid] = leftAt;
+            }
+            return next;
+          });
+          setFriendActivities((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const uid of leftUserIds) {
+              if (next[uid]) {
+                delete next[uid];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      },
+    });
+  }, [screen, user.id, user.role]);
+
+  // Subscribe to per-conversation Realtime Broadcast channels for typing, replying & recording indicators
+  useEffect(() => {
+    if (screen !== 'app' || !isSupabaseConfigured || !user.id) {
+      setFriendActivities({});
+      return;
+    }
+
+    const mgr = createChatActivityManager(
+      user.id,
+      user.role,
+      (friendId, activity) => {
+        setFriendActivities((prev) => {
+          if (!activity) {
+            if (!prev[friendId]) return prev;
+            const next = { ...prev };
+            delete next[friendId];
+            return next;
+          }
+          return {
+            ...prev,
+            [friendId]: activity,
+          };
+        });
+      },
+    );
+
+    chatActivityMgrRef.current = mgr;
+    const currentFriends = friendsRef.current;
+    const activeFriendId = activeChatRef.current
+      ? currentFriends.find((f) => f.name === activeChatRef.current)?.id ?? null
+      : null;
+    mgr.syncFriends(
+      currentFriends
+        .map((f) => f.id)
+        .filter((id): id is string => Boolean(id)),
+      activeFriendId,
+    );
+
+    return () => {
+      mgr.dispose();
+      if (chatActivityMgrRef.current === mgr) {
+        chatActivityMgrRef.current = null;
+      }
+      setFriendActivities({});
+    };
+  }, [screen, user.id, user.role]);
+
+  // Keep per-conversation activity channels synced with confirmed friends & active thread
+  useEffect(() => {
+    const mgr = chatActivityMgrRef.current;
+    if (!mgr) return;
+    const activeFriendId = activeChat
+      ? friends.find((f) => f.name === activeChat)?.id ?? null
+      : null;
+    mgr.syncFriends(
+      friends.map((f) => f.id).filter((id): id is string => Boolean(id)),
+      activeFriendId,
+    );
+  }, [friends, activeChat]);
+
+  // Auto-expire stale typing/replying/recording indicators if a friend drops offline abruptly
+  useEffect(() => {
+    if (!hasActiveFriendActivity) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setFriendActivities((prev) => {
+        let changed = false;
+        const next: Record<string, FriendChatActivity> = {};
+        for (const [uid, activity] of Object.entries(prev)) {
+          if (now - activity.updatedAt <= FRIEND_ACTIVITY_TTL_MS) {
+            next[uid] = activity;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveFriendActivity]);
+
+  // Refresh relative "Last seen …" labels periodically
+  useEffect(() => {
+    if (!hasLastSeenEntries) return;
+    const timer = window.setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [hasLastSeenEntries]);
+
   // Subscribe to Realtime chat messages & read-status updates
   useEffect(() => {
     if (screen !== 'app' || !isSupabaseConfigured || !user.id) return;
@@ -1690,6 +1870,15 @@ export default function App() {
 
     return subscribeToChatMessages(currentUserId, {
       onInsert: (row) => {
+        if (row.sender_id !== currentUserId) {
+          setFriendActivities((prev) => {
+            if (!prev[row.sender_id]) return prev;
+            const next = { ...prev };
+            delete next[row.sender_id];
+            return next;
+          });
+        }
+
         const otherUserId =
           row.sender_id === currentUserId ? row.recipient_id : row.sender_id;
         const friend = friendsRef.current.find((f) => f.id === otherUserId);
@@ -2274,6 +2463,11 @@ export default function App() {
       setTranscribingMsgIds(new Set());
       localVoiceBlobsRef.current.clear();
       clearVoiceNoteUrlCache();
+      chatActivityMgrRef.current?.dispose();
+      chatActivityMgrRef.current = null;
+      setOnlineUserIds(new Set());
+      setLastSeenByUserId({});
+      setFriendActivities({});
       setNotifications([]);
       setMyFeedback([]);
       setMyFeedbackError(null);
@@ -6334,7 +6528,7 @@ export default function App() {
 
         {activeTab === 'friends' && (
           <FriendsView
-            friends={friends}
+            friends={friendsWithPresence}
             discoverPeople={discoverPeople}
             sentRequests={sentRequests}
             incomingRequests={incomingRequests}
@@ -6390,6 +6584,8 @@ export default function App() {
             onOpenProfile={(personName, authorId) =>
               setSheet({ kind: 'profile', by: personName, authorId })
             }
+            friendActivities={friendActivities}
+            onChatActivityChange={handleChatActivityChange}
             currentUserId={user.id}
             currentUserName={user.name}
             isAdministrativeAccount={isAdministrativeRole(user.role)}

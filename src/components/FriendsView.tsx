@@ -24,6 +24,11 @@ import type {
   VoiceNoteDraft,
 } from '../types';
 import { formatVoiceDuration } from '../services/chat';
+import type {
+  FriendChatActivity,
+  FriendChatActivityKind,
+  OutgoingChatActivityState,
+} from '../services/presence';
 import { triggerHaptic } from '../utils/native';
 import {
   ChatMessageActionSheet,
@@ -304,6 +309,50 @@ function formatMessageTime(iso?: string): string {
   return `${dayStr}, ${timeStr}`;
 }
 
+const TypingDots: React.FC<{ tone?: 'teal' | 'rose' }> = ({
+  tone = 'teal',
+}) => {
+  const colorClass =
+    tone === 'rose'
+      ? 'bg-rose-500 dark:bg-rose-400'
+      : 'bg-teal-600 dark:bg-teal-300';
+  return (
+    <span
+      className="inline-flex items-center gap-[3px] shrink-0"
+      aria-hidden="true"
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${colorClass} animate-bounce`}
+      />
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${colorClass} animate-bounce [animation-delay:150ms]`}
+      />
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${colorClass} animate-bounce [animation-delay:300ms]`}
+      />
+    </span>
+  );
+};
+
+function getActivityStatusLabel(
+  kind: FriendChatActivityKind,
+  variant: 'header' | 'list' | 'bubble',
+  firstName?: string,
+): string {
+  const who = firstName || 'Friend';
+  if (kind === 'recording') {
+    return variant === 'bubble'
+      ? `${who} is recording a voice note…`
+      : 'Recording voice note…';
+  }
+  if (kind === 'replying') {
+    if (variant === 'header') return 'Replying to your message…';
+    if (variant === 'bubble') return `${who} is replying…`;
+    return 'Replying…';
+  }
+  return variant === 'bubble' ? `${who} is typing…` : 'Typing…';
+}
+
 interface FriendsViewProps {
   friends: Friend[];
   discoverPeople: PersonCandidate[];
@@ -368,6 +417,11 @@ interface FriendsViewProps {
   onOpenStudyInvite: () => void;
   onSendReminder: (friendName: string, messageIndex: number) => void;
   onOpenProfile: (name: string, authorId?: string) => void;
+  friendActivities?: Record<string, FriendChatActivity>;
+  onChatActivityChange?: (
+    friendName: string,
+    state: OutgoingChatActivityState,
+  ) => void;
   currentUserId?: string;
   currentUserName?: string;
   isAdministrativeAccount?: boolean;
@@ -415,6 +469,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onOpenStudyInvite,
   onSendReminder,
   onOpenProfile,
+  friendActivities = {},
+  onChatActivityChange,
   currentUserId,
   currentUserName,
   isAdministrativeAccount = false,
@@ -442,6 +498,49 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
   const messageRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const highlightTimerRef = useRef<number | null>(null);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const prevActivityChatRef = useRef<string | null>(null);
+  const onChatActivityChangeRef = useRef(onChatActivityChange);
+  onChatActivityChangeRef.current = onChatActivityChange;
+
+  const clearTypingIdleTimer = () => {
+    if (typingIdleTimerRef.current !== null) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+  };
+
+  const emitChatActivity = (
+    friendName: string | null,
+    state: OutgoingChatActivityState,
+  ) => {
+    if (!friendName || isAdministrativeAccount) return;
+    onChatActivityChangeRef.current?.(friendName, state);
+  };
+
+  const stopTypingBroadcast = (friendName: string | null) => {
+    clearTypingIdleTimer();
+    emitChatActivity(friendName, 'idle');
+  };
+
+  const signalDraftActivity = (
+    friendName: string | null,
+    nextValue: string,
+    hasReplyTarget: boolean,
+    isEditing: boolean,
+  ) => {
+    if (!friendName || isAdministrativeAccount) return;
+    if (isEditing || !nextValue.trim()) {
+      stopTypingBroadcast(friendName);
+      return;
+    }
+    emitChatActivity(friendName, hasReplyTarget ? 'replying' : 'typing');
+    clearTypingIdleTimer();
+    typingIdleTimerRef.current = window.setTimeout(() => {
+      typingIdleTimerRef.current = null;
+      emitChatActivity(friendName, 'idle');
+    }, 3500);
+  };
 
   const q = friendQuery.trim().toLowerCase();
   const searchResults = q
@@ -527,7 +626,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     return null;
   }, [actionSheetMsgKey, activeMessages]);
 
+  const selectedFriendActivity = selectedFriend?.id
+    ? friendActivities[selectedFriend.id]
+    : undefined;
+
   useEffect(() => {
+    if (
+      prevActivityChatRef.current &&
+      prevActivityChatRef.current !== activeChat
+    ) {
+      stopTypingBroadcast(prevActivityChatRef.current);
+    }
+    prevActivityChatRef.current = activeChat;
     setReplyTarget(null);
     setEditingTarget(null);
     setRecordingVoice(false);
@@ -537,10 +647,28 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   }, [activeChat]);
 
   useEffect(() => {
+    if (!activeChat || isAdministrativeAccount) return;
+    if (!recordingVoice) {
+      emitChatActivity(activeChat, 'idle');
+      return;
+    }
+    clearTypingIdleTimer();
+    emitChatActivity(activeChat, 'recording');
+    const keepAlive = window.setInterval(() => {
+      emitChatActivity(activeChat, 'recording');
+    }, 2500);
+    return () => {
+      window.clearInterval(keepAlive);
+      emitChatActivity(activeChat, 'idle');
+    };
+  }, [activeChat, recordingVoice, isAdministrativeAccount]);
+
+  useEffect(() => {
     return () => {
       if (highlightTimerRef.current) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      stopTypingBroadcast(prevActivityChatRef.current);
     };
   }, []);
 
@@ -552,7 +680,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     } else if (desktopEnd && desktopEnd.offsetParent !== null) {
       desktopEnd.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [activeChat, activeMessages.length]);
+  }, [activeChat, activeMessages.length, Boolean(selectedFriendActivity)]);
 
   const focusVisibleComposer = () => {
     window.requestAnimationFrame(() => {
@@ -620,6 +748,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     if (m.deletedAt) return;
     setEditingTarget(null);
     setReplyTarget(buildReplyRef(m, friend));
+    if (draftMsg.trim() && !recordingVoice) {
+      signalDraftActivity(activeChat, draftMsg, true, false);
+    }
     focusVisibleComposer();
   };
 
@@ -627,6 +758,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     if (!m.me || m.type !== 'text' || m.deletedAt || typeof m.id !== 'number') {
       return;
     }
+    stopTypingBroadcast(activeChat);
     setReplyTarget(null);
     setRecordingVoice(false);
     setEditingTarget({
@@ -719,6 +851,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     }
 
     if (chatSending) return;
+    stopTypingBroadcast(activeChat);
     const attachedReply = replyTarget || undefined;
     const result = await onSendMessage(activeChat, trimmed, attachedReply);
     if (result !== false) {
@@ -1124,67 +1257,88 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     );
   };
 
-  const renderChatPanel = (friend: Friend, isMobileOverlay: boolean) => (
-    <div
-      className={
-        isMobileOverlay
-          ? 'fixed inset-0 z-30 bg-[#edf6f7] dark:bg-[#081722] flex flex-col'
-          : 'social-surface border rounded-2xl flex flex-col h-[560px] overflow-hidden'
-      }
-    >
-      <div className="bg-white/75 dark:bg-[#0c202e]/90 border-b border-teal-900/10 dark:border-teal-300/15 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
-        <button
-          type="button"
-          onClick={() => onSelectChat(null)}
-          className={`${
-            isMobileOverlay ? 'inline-flex' : 'lg:hidden inline-flex'
-          } items-center gap-1 text-sm font-semibold text-teal-700 dark:text-teal-300 min-h-[40px]`}
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back</span>
-        </button>
+  const renderChatPanel = (friend: Friend, isMobileOverlay: boolean) => {
+    const friendActivity = friend.id ? friendActivities[friend.id] : undefined;
+    const isFriendOnline = Boolean(friend.online || friendActivity);
 
-        <button
-          type="button"
-          onClick={() => onOpenProfile(friend.name, friend.id)}
-          className="min-w-0 flex-1 lg:flex-initial flex items-center gap-2.5 text-left group"
-        >
-          <UserAvatar
-            name={friend.name}
-            userId={friend.id}
-            avatarUrl={friend.avatarUrl}
-            sizeClass="w-9 h-9 text-xs"
+    return (
+      <div
+        className={
+          isMobileOverlay
+            ? 'fixed inset-0 z-30 bg-[#edf6f7] dark:bg-[#081722] flex flex-col'
+            : 'social-surface border rounded-2xl flex flex-col h-[560px] overflow-hidden'
+        }
+      >
+        <div className="bg-white/75 dark:bg-[#0c202e]/90 border-b border-teal-900/10 dark:border-teal-300/15 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => onSelectChat(null)}
+            className={`${
+              isMobileOverlay ? 'inline-flex' : 'lg:hidden inline-flex'
+            } items-center gap-1 text-sm font-semibold text-teal-700 dark:text-teal-300 min-h-[40px]`}
           >
-            {(friend.online || friend.lastSeen) && (
-              <span
-                title={friend.online ? 'Online' : 'Offline'}
-                className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-[#0c202e] ${
-                  friend.online ? 'bg-emerald-500' : 'bg-slate-400'
-                }`}
-              />
-            )}
-          </UserAvatar>
-          <div className="min-w-0">
-            <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
-              {friend.name}
-            </div>
-            {(friend.online || friend.lastSeen || friend.role) && (
-              <div
-                className={`text-xs truncate ${
-                  friend.online
-                    ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {friend.online
-                  ? 'Online'
-                  : friend.lastSeen
-                  ? `Last seen ${friend.lastSeen}`
-                  : friend.role}
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenProfile(friend.name, friend.id)}
+            className="min-w-0 flex-1 lg:flex-initial flex items-center gap-2.5 text-left group"
+          >
+            <UserAvatar
+              name={friend.name}
+              userId={friend.id}
+              avatarUrl={friend.avatarUrl}
+              sizeClass="w-9 h-9 text-xs"
+            >
+              {(isFriendOnline || friend.lastSeen) && (
+                <span
+                  title={isFriendOnline ? 'Online' : 'Offline'}
+                  className={`absolute right-0 bottom-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-[#0c202e] ${
+                    isFriendOnline ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+              )}
+            </UserAvatar>
+            <div className="min-w-0">
+              <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-teal-700 dark:group-hover:text-teal-300 group-hover:underline">
+                {friend.name}
               </div>
-            )}
-          </div>
-        </button>
+              {friendActivity ? (
+                <div
+                  className={`text-xs truncate flex items-center gap-1.5 font-semibold ${
+                    friendActivity.kind === 'recording'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-teal-600 dark:text-teal-300'
+                  }`}
+                >
+                  {friendActivity.kind === 'recording' ? (
+                    <Mic className="w-3 h-3 shrink-0 animate-pulse" />
+                  ) : (
+                    <TypingDots />
+                  )}
+                  <span className="truncate">
+                    {getActivityStatusLabel(friendActivity.kind, 'header')}
+                  </span>
+                </div>
+              ) : isFriendOnline || friend.lastSeen || friend.role ? (
+                <div
+                  className={`text-xs truncate ${
+                    isFriendOnline
+                      ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {isFriendOnline
+                    ? 'Online'
+                    : friend.lastSeen
+                    ? `Last seen ${friend.lastSeen}`
+                    : friend.role}
+                </div>
+              ) : null}
+            </div>
+          </button>
 
         <button
           type="button"
@@ -1225,6 +1379,28 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             Say hello, or invite them to study together.
           </p>
         ) : null}
+        {friendActivity && (
+          <div
+            className="flex justify-start"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-xs bg-white/95 dark:bg-[#122b3d] border border-teal-900/10 dark:border-teal-300/15 px-3.5 py-2.5 shadow-2xs">
+              {friendActivity.kind === 'recording' ? (
+                <Mic className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 animate-pulse shrink-0" />
+              ) : (
+                <TypingDots />
+              )}
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-200">
+                {getActivityStatusLabel(
+                  friendActivity.kind,
+                  'bubble',
+                  friend.name.split(' ')[0],
+                )}
+              </span>
+            </div>
+          </div>
+        )}
         <div
           ref={isMobileOverlay ? mobileMessagesEndRef : desktopMessagesEndRef}
         />
@@ -1271,7 +1447,12 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setReplyTarget(null)}
+              onClick={() => {
+                setReplyTarget(null);
+                if (draftMsg.trim() && !recordingVoice) {
+                  signalDraftActivity(activeChat, draftMsg, false, false);
+                }
+              }}
               aria-label="Cancel reply"
               className="w-8 h-8 rounded-lg hover:bg-teal-900/10 dark:hover:bg-teal-300/15 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 flex items-center justify-center shrink-0 transition-colors"
             >
@@ -1296,7 +1477,21 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             ref={isMobileOverlay ? mobileInputRef : desktopInputRef}
             type="text"
             value={draftMsg}
-            onChange={(e) => setDraftMsg(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setDraftMsg(nextVal);
+              signalDraftActivity(
+                activeChat,
+                nextVal,
+                Boolean(replyTarget),
+                Boolean(editingTarget),
+              );
+            }}
+            onBlur={() => {
+              if (!recordingVoice) {
+                stopTypingBroadcast(activeChat);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 if (editingTarget) {
@@ -1305,6 +1500,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 } else if (replyTarget) {
                   e.preventDefault();
                   setReplyTarget(null);
+                  if (draftMsg.trim() && !recordingVoice) {
+                    signalDraftActivity(activeChat, draftMsg, false, false);
+                  }
                 }
               }
             }}
@@ -1357,7 +1555,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         </form>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1684,6 +1883,10 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 const lastMsg = list[list.length - 1];
                 const unread = unreadCounts[friend.name] || 0;
                 const isSelected = activeChat === friend.name;
+                const friendActivity = friend.id
+                  ? friendActivities[friend.id]
+                  : undefined;
+                const isFriendOnline = Boolean(friend.online || friendActivity);
 
                 const preview = !lastMsg
                   ? 'No messages yet'
@@ -1718,11 +1921,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       avatarUrl={friend.avatarUrl}
                       sizeClass="w-11 h-11 text-sm"
                     >
-                      {(friend.online || friend.lastSeen) && (
+                      {(isFriendOnline || friend.lastSeen) && (
                         <span
-                          title={friend.online ? 'Online' : 'Offline'}
+                          title={isFriendOnline ? 'Online' : 'Offline'}
                           className={`absolute right-0 bottom-0 w-3 h-3 rounded-full border-2 border-white dark:border-[#0d212f] ${
-                            friend.online ? 'bg-emerald-500' : 'bg-slate-400'
+                            isFriendOnline ? 'bg-emerald-500' : 'bg-slate-400'
                           }`}
                         />
                       )}
@@ -1744,40 +1947,62 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           </span>
                         )}
                       </div>
-                      {(friend.online || friend.lastSeen || friend.role) && (
+                      {(isFriendOnline || friend.lastSeen || friend.role) && (
                         <div
                           className={`text-xs ${
-                            friend.online
+                            isFriendOnline
                               ? 'text-emerald-600 dark:text-emerald-400 font-medium'
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
-                          {friend.online
+                          {isFriendOnline
                             ? 'Online'
                             : friend.lastSeen
                             ? `Last seen ${friend.lastSeen}`
                             : friend.role}
                         </div>
                       )}
-                      <div
-                        className={`flex items-center gap-1.5 text-xs mt-0.5 ${
-                          lastMsg?.deletedAt
-                            ? 'italic text-slate-500 dark:text-slate-400'
-                            : unread > 0
-                            ? 'font-semibold text-slate-900 dark:text-slate-100'
-                            : 'text-slate-600 dark:text-slate-300/85'
-                        }`}
-                      >
-                        {lastMsg &&
-                          lastMsg.me &&
-                          !lastMsg.deletedAt &&
-                          lastMsg.id !== undefined && (
-                            <DeliveryPulseIndicator
-                              stage={getDeliveryStage(lastMsg)}
-                            />
+                      {friendActivity ? (
+                        <div
+                          className={`flex items-center gap-1.5 text-xs mt-0.5 font-semibold ${
+                            friendActivity.kind === 'recording'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-teal-700 dark:text-teal-300'
+                          }`}
+                        >
+                          {friendActivity.kind === 'recording' ? (
+                            <Mic className="w-3 h-3 shrink-0 animate-pulse" />
+                          ) : (
+                            <TypingDots />
                           )}
-                        <span className="truncate">{preview}</span>
-                      </div>
+                          <span className="truncate">
+                            {getActivityStatusLabel(
+                              friendActivity.kind,
+                              'list',
+                            )}
+                          </span>
+                        </div>
+                      ) : (
+                        <div
+                          className={`flex items-center gap-1.5 text-xs mt-0.5 ${
+                            lastMsg?.deletedAt
+                              ? 'italic text-slate-500 dark:text-slate-400'
+                              : unread > 0
+                              ? 'font-semibold text-slate-900 dark:text-slate-100'
+                              : 'text-slate-600 dark:text-slate-300/85'
+                          }`}
+                        >
+                          {lastMsg &&
+                            lastMsg.me &&
+                            !lastMsg.deletedAt &&
+                            lastMsg.id !== undefined && (
+                              <DeliveryPulseIndicator
+                                stage={getDeliveryStage(lastMsg)}
+                              />
+                            )}
+                          <span className="truncate">{preview}</span>
+                        </div>
+                      )}
                     </div>
                     {unread > 0 && (
                       <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
