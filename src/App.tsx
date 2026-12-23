@@ -470,6 +470,8 @@ export default function App() {
     Record<string, FriendChatActivity>
   >({});
   const chatActivityMgrRef = useRef<ChatActivityManager | null>(null);
+  const [filterBarVisible, setFilterBarVisible] = useState<boolean>(true);
+  const [filterBarFloating, setFilterBarFloating] = useState<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     isSupabaseConfigured
       ? []
@@ -2709,6 +2711,106 @@ export default function App() {
       cancelled = true;
     };
   }, [sheet, accounts, friends]);
+
+  // Smart reveal-on-scroll-up floating filter bar for Home & Explore
+  useEffect(() => {
+    const isLibraryTab =
+      screen === 'app' && (activeTab === 'home' || activeTab === 'explore');
+    if (!isLibraryTab) {
+      setFilterBarVisible(true);
+      setFilterBarFloating(false);
+      return;
+    }
+
+    const TOP_FLOAT_THRESHOLD = 20;
+    const HIDE_START_Y = 104;
+    const REVEAL_UP_DELTA = 12;
+    const HIDE_DOWN_DELTA = 24;
+
+    let lastY = Math.max(0, window.scrollY);
+    let anchorY = lastY;
+    let direction: 'up' | 'down' | null = null;
+    let visible = true;
+    let floating = lastY > TOP_FLOAT_THRESHOLD;
+    let rafId: number | null = null;
+
+    setFilterBarVisible(visible);
+    setFilterBarFloating(floating);
+
+    const updateFromScroll = () => {
+      rafId = null;
+      const currentY = Math.max(0, window.scrollY);
+      const maxScroll = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.innerHeight,
+      );
+      const delta = currentY - lastY;
+      lastY = currentY;
+
+      const nextFloating = currentY > TOP_FLOAT_THRESHOLD;
+      if (nextFloating !== floating) {
+        floating = nextFloating;
+        setFilterBarFloating(floating);
+      }
+
+      // Always keep the toolbar visible near the top of the page
+      if (currentY <= TOP_FLOAT_THRESHOLD) {
+        anchorY = currentY;
+        direction = null;
+        if (!visible) {
+          visible = true;
+          setFilterBarVisible(true);
+        }
+        return;
+      }
+
+      // Ignore bottom rubber-band bounce on touch/macOS devices
+      if (maxScroll > 0 && currentY >= maxScroll - 4) {
+        anchorY = currentY;
+        return;
+      }
+
+      if (Math.abs(delta) < 1) return;
+
+      const nextDir: 'up' | 'down' = delta > 0 ? 'down' : 'up';
+      if (nextDir !== direction) {
+        direction = nextDir;
+        anchorY = currentY - delta;
+      }
+
+      const travel = currentY - anchorY;
+      if (direction === 'up' && travel <= -REVEAL_UP_DELTA) {
+        if (!visible) {
+          visible = true;
+          setFilterBarVisible(true);
+        }
+        anchorY = currentY;
+      } else if (
+        direction === 'down' &&
+        currentY > HIDE_START_Y &&
+        travel >= HIDE_DOWN_DELTA
+      ) {
+        if (visible) {
+          visible = false;
+          setFilterBarVisible(false);
+        }
+        anchorY = currentY;
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateFromScroll);
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [screen, activeTab]);
 
   const handleWatchReelFromProfile = useCallback(
     (postId: number) => {
@@ -6059,10 +6161,28 @@ export default function App() {
 
   const showLibraryFilters = activeTab === 'home' || activeTab === 'explore';
 
+  const scrollToTopIfScrolled = () => {
+    setFilterBarVisible(true);
+    if (window.scrollY > 40) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const renderWorkspaceToolbar = () => {
     if (!showLibraryFilters) return null;
     return (
-      <div className="mb-5 space-y-3">
+      <div
+        onFocusCapture={() => setFilterBarVisible(true)}
+        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[15] -mx-4 px-4 py-2.5 mb-2.5 space-y-2.5 sm:space-y-3 sm:rounded-b-2xl transition-[transform,opacity,background-color,box-shadow,border-color] duration-200 ease-out will-change-transform ${
+          filterBarFloating
+            ? 'bg-[#f3f8f9]/92 dark:bg-[#081520]/92 backdrop-blur-md border-b border-teal-900/10 dark:border-teal-300/15 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.2)] dark:shadow-[0_10px_28px_-12px_rgba(0,0,0,0.6)]'
+            : 'bg-transparent border-b border-transparent shadow-none'
+        } ${
+          filterBarVisible
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : '-translate-y-full opacity-0 pointer-events-none'
+        }`}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div
             role="group"
@@ -6079,6 +6199,7 @@ export default function App() {
                   onClick={() => {
                     setDiscipline(k);
                     setCategoryFilter('All');
+                    scrollToTopIfScrolled();
                   }}
                   className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
                     active
@@ -6109,7 +6230,10 @@ export default function App() {
                   key={r}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setRegionFilter(r)}
+                  onClick={() => {
+                    setRegionFilter(r);
+                    scrollToTopIfScrolled();
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                     active
                       ? 'bg-slate-900 dark:bg-teal-500 border-slate-900 dark:border-teal-500 text-white dark:text-slate-950 shadow-xs'
@@ -6134,7 +6258,10 @@ export default function App() {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategoryFilter(cat)}
+                  onClick={() => {
+                    setCategoryFilter(cat);
+                    scrollToTopIfScrolled();
+                  }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors min-h-[38px] ${
                     active
                       ? 'bg-slate-900 dark:bg-teal-500 border-slate-900 dark:border-teal-500 text-white dark:text-slate-950 shadow-xs'
@@ -6416,6 +6543,8 @@ export default function App() {
         className={`flex-1 w-full mx-auto ${
           activeTab === 'reels'
             ? 'max-w-[1400px] px-2 sm:px-4 pt-2 pb-20 md:py-3 md:pb-4'
+            : showLibraryFilters
+            ? 'max-w-7xl px-4 pt-2.5 pb-24 md:pb-12'
             : 'max-w-7xl px-4 py-5 pb-24 md:pb-12'
         }`}
       >
