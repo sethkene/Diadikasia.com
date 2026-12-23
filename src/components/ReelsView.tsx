@@ -30,6 +30,7 @@ import type {
 } from '../types';
 import { formatCount, getProcedureGradient } from '../utils/format';
 import { sanitizeReelRoleLabel } from '../utils/clinicalTitle';
+import { getReelFilterClass } from '../utils/reelMedia';
 import { UserAvatar } from './UserAvatar';
 
 interface ReelsViewProps {
@@ -869,7 +870,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                         }
                         className={`w-full h-full ${
                           mediaFit === 'cover' ? 'object-cover' : 'object-contain'
-                        }`}
+                        } ${getReelFilterClass(post.filterPreset)}`}
                       />
                     ) : shouldMountVideo ? (
                       <video
@@ -933,7 +934,7 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                         }
                         className={`w-full h-full bg-black ${
                           mediaFit === 'cover' ? 'object-cover' : 'object-contain'
-                        }`}
+                        } ${getReelFilterClass(post.filterPreset)}`}
                       />
                     ) : (
                       <div className="flex items-center justify-center pointer-events-none">

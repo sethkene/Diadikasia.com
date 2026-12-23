@@ -163,6 +163,7 @@ export function createDefaultPostForm(): NewPostForm {
     url: '',
     name: '',
     isImg: false,
+    filterPreset: 'original',
     err: '',
   };
 }

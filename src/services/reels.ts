@@ -9,6 +9,7 @@ import type {
   NewPostForm,
   PracticeMilestone,
   ProcedureVideo,
+  ReelFilterPreset,
   ReelPost,
   ReelSignals,
   UserProfile,
@@ -18,6 +19,7 @@ import {
   resolveUserDisplayTitle,
   sanitizeReelRoleLabel,
 } from '../utils/clinicalTitle';
+import { normalizeReelFilterPreset } from '../utils/reelMedia';
 
 export const REEL_MEDIA_BUCKET = 'reel-media';
 export const MAX_REEL_MEDIA_BYTES = 20 * 1024 * 1024; // 20 MB (matches bucket limit)
@@ -45,26 +47,36 @@ export function validateReelMediaFile(
     return 'Selected file is empty.';
   }
   if (file.size > MAX_REEL_MEDIA_BYTES) {
-    return 'Media file must be 20 MB or smaller.';
+    return kind === 'photo'
+      ? 'Photo file must be 20 MB or smaller before compression.'
+      : 'Video file must be 20 MB or smaller. Tip: Use the in-app Camera in Data Saver mode for much smaller clips.';
   }
 
   const baseMime = file.type.split(';')[0].trim().toLowerCase();
   const ext = file.name.split('.').pop()?.trim().toLowerCase() || '';
 
+  const isImageFile = baseMime
+    ? ALLOWED_IMAGE_MIMES.has(baseMime)
+    : ALLOWED_IMAGE_EXTS.has(ext);
+  const isVideoFile = baseMime
+    ? ALLOWED_VIDEO_MIMES.has(baseMime)
+    : ALLOWED_VIDEO_EXTS.has(ext);
+
   if (kind === 'photo') {
-    const validMime = baseMime
-      ? ALLOWED_IMAGE_MIMES.has(baseMime)
-      : ALLOWED_IMAGE_EXTS.has(ext);
-    if (!validMime) {
+    if (!isImageFile) {
       return 'Photos must be JPG, PNG, or WebP.';
     }
     return null;
   }
 
-  const validMime = baseMime
-    ? ALLOWED_VIDEO_MIMES.has(baseMime)
-    : ALLOWED_VIDEO_EXTS.has(ext);
-  if (!validMime) {
+  if (kind === 'rec') {
+    if (!isImageFile && !isVideoFile) {
+      return 'Captured media must be JPG, PNG, WebP, MP4, MOV, or WebM.';
+    }
+    return null;
+  }
+
+  if (!isVideoFile) {
     return 'Videos must be MP4, MOV (QuickTime), or WebM.';
   }
   return null;
@@ -117,6 +129,7 @@ export interface ReelRow {
   caption: string;
   media_path: string | null;
   is_image: boolean;
+  filter_preset?: string | null;
   hue: number;
   views_count: number;
   likes_count: number;
@@ -134,8 +147,22 @@ export interface ReelCommentRow {
   created_at: string;
 }
 
-const REEL_SELECT_COLUMNS =
+const REEL_SELECT_COLUMNS_LEGACY =
   'id, author_id, author_display, author_role, author_org, author_reg, author_bio, verified, kind, genre, discipline, category, linked_procedure_id, caption, media_path, is_image, hue, views_count, likes_count, practice_clicks, is_removed, created_at';
+
+const REEL_SELECT_COLUMNS = `${REEL_SELECT_COLUMNS_LEGACY}, filter_preset`;
+
+function isMissingFilterPresetColumnError(
+  err: { code?: string; message?: string } | null | undefined,
+): boolean {
+  if (!err) return false;
+  const msg = (err.message || '').toLowerCase();
+  return (
+    err.code === '42703' ||
+    err.code === 'PGRST204' ||
+    msg.includes('filter_preset')
+  );
+}
 
 function resolveReelMediaUrl(mediaPath: string | null): string | undefined {
   if (!mediaPath) return undefined;
@@ -178,6 +205,7 @@ export function mapReelRowToPost(
     url: resolveReelMediaUrl(row.media_path),
     mediaPath: row.media_path || undefined,
     isImage: Boolean(row.is_image),
+    filterPreset: normalizeReelFilterPreset(row.filter_preset),
     isRemoved: Boolean(row.is_removed),
   };
 }
@@ -207,13 +235,25 @@ export async function fetchVisibleReelsPage(params?: {
   const offset = params?.offset ?? 0;
   const limit = params?.limit ?? 20;
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('reels')
     .select(REEL_SELECT_COLUMNS)
     .eq('is_removed', false)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
+
+  if (isMissingFilterPresetColumnError(error)) {
+    const legacy = await supabase
+      .from('reels')
+      .select(REEL_SELECT_COLUMNS_LEGACY)
+      .eq('is_removed', false)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + limit - 1);
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
 
   if (error) {
     return { reels: [], hasMore: false, error: error.message };
@@ -265,28 +305,42 @@ export async function fetchReelsByAuthorFromSupabase(params: {
     return { reels: [] };
   }
 
-  let query = supabase
-    .from('reels')
-    .select(REEL_SELECT_COLUMNS)
-    .eq('is_removed', false)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .limit(50);
+  const runAuthorQuery = (columns: string) => {
+    let query = supabase!
+      .from('reels')
+      .select(columns)
+      .eq('is_removed', false)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(50);
 
-  if (params.authorId) {
-    query = query.eq('author_id', params.authorId);
-  } else {
-    const baseName = params.authorName.split(',')[0].trim();
-    if (!baseName) return { reels: [] };
-    query = query.ilike('author_display', baseName);
+    if (params.authorId) {
+      query = query.eq('author_id', params.authorId);
+    } else {
+      const baseName = params.authorName.split(',')[0].trim();
+      if (!baseName) return null;
+      query = query.ilike('author_display', baseName);
+    }
+    return query;
+  };
+
+  const primaryQuery = runAuthorQuery(REEL_SELECT_COLUMNS);
+  if (!primaryQuery) return { reels: [] };
+
+  let { data, error } = await primaryQuery;
+  if (isMissingFilterPresetColumnError(error)) {
+    const legacyQuery = runAuthorQuery(REEL_SELECT_COLUMNS_LEGACY);
+    if (!legacyQuery) return { reels: [] };
+    const legacyRes = await legacyQuery;
+    data = legacyRes.data;
+    error = legacyRes.error;
   }
 
-  const { data, error } = await query;
   if (error) {
     return { reels: [], error: error.message };
   }
 
-  const rows = (data || []) as ReelRow[];
+  const rows = (data || []) as unknown as ReelRow[];
   const reelIds = rows.map((r) => r.id);
 
   const commentsByReel: Record<number, CommentItem[]> = {};
@@ -327,7 +381,10 @@ export async function createReelInSupabase(params: {
     return { error: 'Please sign in before posting a Reel.' };
   }
 
-  const fileError = validateReelMediaFile(file, form.kind);
+  const fileError = validateReelMediaFile(
+    file,
+    form.isImg ? 'photo' : form.kind,
+  );
   if (fileError) {
     return { error: fileError };
   }
@@ -355,36 +412,57 @@ export async function createReelInSupabase(params: {
 
   const isVerifiedAuthor =
     user.role === 'instructor' || user.role === 'admin';
-  const kind: 'video' | 'photo' = form.kind === 'photo' ? 'photo' : 'video';
-  const isImage = kind === 'photo' || file.type.startsWith('image/');
+  const isImage =
+    form.isImg || form.kind === 'photo' || file.type.startsWith('image/');
+  const kind: 'video' | 'photo' = isImage ? 'photo' : 'video';
+  // Photos have their filter baked into the compressed WebP/JPEG pixels, so store 'original'
+  // to avoid double-filtering on playback. Videos store the non-destructive preset name.
+  const persistedFilterPreset: ReelFilterPreset = isImage
+    ? 'original'
+    : normalizeReelFilterPreset(form.filterPreset);
 
-  const { data: inserted, error: insertErr } = await supabase
+  const basePayload = {
+    author_id: user.id,
+    author_display: user.name || 'Diadikasia member',
+    author_role: roleLabel,
+    author_org: '',
+    author_reg: '',
+    author_bio: '',
+    verified: isVerifiedAuthor,
+    kind,
+    genre: form.genre,
+    discipline: form.discipline,
+    category: linkedCategory || null,
+    linked_procedure_id:
+      form.linkedVid !== '' ? Number(form.linkedVid) : null,
+    caption: form.caption.trim(),
+    media_path: storagePath,
+    is_image: isImage,
+    hue: 200,
+    views_count: 0,
+    likes_count: 0,
+    practice_clicks: 0,
+    is_removed: false,
+  };
+
+  let { data: inserted, error: insertErr } = await supabase
     .from('reels')
     .insert({
-      author_id: user.id,
-      author_display: user.name || 'Diadikasia member',
-      author_role: roleLabel,
-      author_org: '',
-      author_reg: '',
-      author_bio: '',
-      verified: isVerifiedAuthor,
-      kind,
-      genre: form.genre,
-      discipline: form.discipline,
-      category: linkedCategory || null,
-      linked_procedure_id:
-        form.linkedVid !== '' ? Number(form.linkedVid) : null,
-      caption: form.caption.trim(),
-      media_path: storagePath,
-      is_image: isImage,
-      hue: 200,
-      views_count: 0,
-      likes_count: 0,
-      practice_clicks: 0,
-      is_removed: false,
+      ...basePayload,
+      filter_preset: persistedFilterPreset,
     })
     .select(REEL_SELECT_COLUMNS)
     .single();
+
+  if (isMissingFilterPresetColumnError(insertErr)) {
+    const legacyInsert = await supabase
+      .from('reels')
+      .insert(basePayload)
+      .select(REEL_SELECT_COLUMNS_LEGACY)
+      .single();
+    inserted = legacyInsert.data as typeof inserted;
+    insertErr = legacyInsert.error;
+  }
 
   if (insertErr || !inserted) {
     // Roll back uploaded media if database insert fails
@@ -405,24 +483,47 @@ export async function updateReelInSupabase(params: {
   discipline: Discipline | 'general';
   linkedProcedureId: number | null;
   category?: string;
+  filterPreset?: ReelFilterPreset;
 }): Promise<{ post?: ReelPost; error?: string }> {
   if (!isSupabaseConfigured || !supabase) {
     return { error: supabaseConfigError };
   }
 
-  const { data, error } = await supabase
+  const baseUpdate = {
+    caption: params.caption.trim(),
+    genre: params.genre,
+    discipline: params.discipline,
+    linked_procedure_id: params.linkedProcedureId,
+    category: params.category || null,
+  };
+
+  const fullUpdate =
+    params.filterPreset !== undefined
+      ? {
+          ...baseUpdate,
+          filter_preset: normalizeReelFilterPreset(params.filterPreset),
+        }
+      : baseUpdate;
+
+  let { data, error } = await supabase
     .from('reels')
-    .update({
-      caption: params.caption.trim(),
-      genre: params.genre,
-      discipline: params.discipline,
-      linked_procedure_id: params.linkedProcedureId,
-      category: params.category || null,
-    })
+    .update(fullUpdate)
     .eq('id', params.reelId)
     .eq('author_id', params.userId)
     .select(REEL_SELECT_COLUMNS)
     .single();
+
+  if (isMissingFilterPresetColumnError(error)) {
+    const legacyUpdate = await supabase
+      .from('reels')
+      .update(baseUpdate)
+      .eq('id', params.reelId)
+      .eq('author_id', params.userId)
+      .select(REEL_SELECT_COLUMNS_LEGACY)
+      .single();
+    data = legacyUpdate.data as typeof data;
+    error = legacyUpdate.error;
+  }
 
   if (error || !data) {
     return {

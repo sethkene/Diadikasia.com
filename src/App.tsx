@@ -68,6 +68,7 @@ import type {
   PracticeMilestone,
   PracticeSession,
   ProcedureVideo,
+  ReelFilterPreset,
   ReelPost,
   ReelSignals,
   ReelsFeedTab,
@@ -79,6 +80,7 @@ import type {
   SubmissionItem,
   SubmissionStatus,
   UserProfile,
+  VideoQualityPreset,
 } from './types';
 import {
   createDefaultContributeForm,
@@ -98,6 +100,10 @@ import {
 } from './utils/clinicalTitle';
 import { normalizeCreditSourceUrl } from './utils/videoCredit';
 import { parseExternalVideoUrl } from './utils/externalVideo';
+import {
+  compressPhotoWithFilter,
+  normalizeReelFilterPreset,
+} from './utils/reelMedia';
 import {
   applyAppTheme,
   getStoredTheme,
@@ -520,6 +526,7 @@ export default function App() {
   } | null>(null);
   const [profileReelsLoading, setProfileReelsLoading] = useState(false);
   const [postForm, setPostForm] = useState<NewPostForm>(createDefaultPostForm);
+  const [postProcessingMedia, setPostProcessingMedia] = useState<boolean>(false);
   const [inviteForm, setInviteForm] = useState<InviteForm>(() =>
     createDefaultInvite(0),
   );
@@ -537,6 +544,12 @@ export default function App() {
   );
   const contributeGenTimerRef = useRef<number | null>(null);
   const postFileRef = useRef<File | null>(null);
+  const rawPostPhotoRef = useRef<{
+    blob: Blob;
+    fileName: string;
+    bakedFilter: ReelFilterPreset;
+  } | null>(null);
+  const postPreviewUrlRef = useRef<string | null>(null);
   const lastProfileRefreshRef = useRef<number>(0);
   const lastDiscoverRefreshRef = useRef<number>(0);
   const discoverRefreshInFlightRef = useRef<boolean>(false);
@@ -4336,46 +4349,210 @@ export default function App() {
     }
   };
 
-  const handlePickPostFile = (file: File) => {
+  const clearPostMediaRefs = useCallback(() => {
+    postFileRef.current = null;
+    rawPostPhotoRef.current = null;
+    if (postPreviewUrlRef.current?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(postPreviewUrlRef.current);
+      } catch {
+        // ignore
+      }
+    }
+    postPreviewUrlRef.current = null;
+  }, []);
+
+  const setManagedPostPreviewUrl = useCallback((blob: Blob): string => {
+    if (postPreviewUrlRef.current?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(postPreviewUrlRef.current);
+      } catch {
+        // ignore
+      }
+    }
+    let nextUrl = '';
+    try {
+      nextUrl = URL.createObjectURL(blob);
+    } catch {
+      nextUrl = '';
+    }
+    postPreviewUrlRef.current = nextUrl || null;
+    return nextUrl;
+  }, []);
+
+  const handlePickPostFile = async (
+    file: File,
+    kindOverride?: NewPostForm['kind'],
+  ) => {
+    const effectiveKind = kindOverride ?? postForm.kind;
     if (isSupabaseConfigured) {
-      const fileErr = validateReelMediaFile(file, postForm.kind);
+      const fileErr = validateReelMediaFile(file, effectiveKind);
       if (fileErr) {
-        postFileRef.current = null;
+        clearPostMediaRefs();
         setPostForm((prev) => ({
           ...prev,
+          kind: effectiveKind,
           url: '',
           name: '',
+          originalBytes: undefined,
+          compressedBytes: undefined,
+          durationSec: undefined,
+          qualityPreset: undefined,
           err: fileErr,
         }));
         return;
       }
     }
 
-    postFileRef.current = file;
-    let url = '';
-    try {
-      url = URL.createObjectURL(file);
-    } catch {
-      url = '';
+    const isImg =
+      effectiveKind === 'photo' || file.type.toLowerCase().startsWith('image/');
+
+    if (isImg) {
+      setPostProcessingMedia(true);
+      try {
+        // Compress gallery/fallback photo immediately to lightweight KB WebP/JPEG & strip EXIF
+        const compressed = await compressPhotoWithFilter(file, {
+          filterPreset: 'original',
+          fileName: file.name,
+        });
+        rawPostPhotoRef.current = {
+          blob: file,
+          fileName: file.name,
+          bakedFilter: 'original',
+        };
+        postFileRef.current = compressed.file;
+        const previewUrl = setManagedPostPreviewUrl(compressed.file);
+        setPostForm((prev) => ({
+          ...prev,
+          kind: effectiveKind,
+          url: previewUrl,
+          name: compressed.file.name,
+          isImg: true,
+          originalBytes: compressed.originalBytes,
+          compressedBytes: compressed.compressedBytes,
+          durationSec: undefined,
+          qualityPreset: undefined,
+          err: '',
+        }));
+      } catch (err) {
+        clearPostMediaRefs();
+        setPostForm((prev) => ({
+          ...prev,
+          kind: effectiveKind,
+          url: '',
+          name: '',
+          err:
+            err instanceof Error
+              ? err.message
+              : 'Could not optimize that photo. Please try another image.',
+        }));
+      } finally {
+        setPostProcessingMedia(false);
+      }
+      return;
     }
+
+    rawPostPhotoRef.current = null;
+    postFileRef.current = file;
+    const previewUrl = setManagedPostPreviewUrl(file);
     setPostForm((prev) => ({
       ...prev,
-      url,
+      kind: effectiveKind,
+      url: previewUrl,
       name: file.name,
-      isImg: file.type.startsWith('image'),
+      isImg: false,
+      originalBytes: undefined,
+      compressedBytes: file.size,
+      durationSec: undefined,
+      qualityPreset: undefined,
       err: '',
     }));
   };
 
+  const handleCaptureCameraPhoto = useCallback(
+    (payload: {
+      file: File;
+      rawBlob: Blob;
+      originalBytes: number;
+      compressedBytes: number;
+      filterPreset: ReelFilterPreset;
+    }) => {
+      rawPostPhotoRef.current = {
+        blob: payload.rawBlob,
+        fileName: payload.file.name,
+        bakedFilter: payload.filterPreset,
+      };
+      postFileRef.current = payload.file;
+      // Preview from unfiltered 1080px rawBlob so switching filter presets in preview never double-filters
+      const previewUrl = setManagedPostPreviewUrl(payload.rawBlob);
+      setPostForm((prev) => ({
+        ...prev,
+        kind: 'rec',
+        url: previewUrl,
+        name: payload.file.name,
+        isImg: true,
+        filterPreset: payload.filterPreset,
+        originalBytes: payload.originalBytes,
+        compressedBytes: payload.compressedBytes,
+        durationSec: undefined,
+        qualityPreset: undefined,
+        err: '',
+      }));
+    },
+    [setManagedPostPreviewUrl],
+  );
+
+  const handleCaptureCameraVideo = useCallback(
+    (payload: {
+      file: File;
+      durationSec: number;
+      qualityPreset: VideoQualityPreset;
+      filterPreset: ReelFilterPreset;
+    }) => {
+      if (isSupabaseConfigured) {
+        const fileErr = validateReelMediaFile(payload.file, 'rec');
+        if (fileErr) {
+          clearPostMediaRefs();
+          setPostForm((prev) => ({
+            ...prev,
+            url: '',
+            name: '',
+            err: fileErr,
+          }));
+          return;
+        }
+      }
+
+      rawPostPhotoRef.current = null;
+      postFileRef.current = payload.file;
+      const previewUrl = setManagedPostPreviewUrl(payload.file);
+      setPostForm((prev) => ({
+        ...prev,
+        kind: 'rec',
+        url: previewUrl,
+        name: payload.file.name,
+        isImg: false,
+        filterPreset: payload.filterPreset,
+        originalBytes: undefined,
+        compressedBytes: payload.file.size,
+        durationSec: payload.durationSec,
+        qualityPreset: payload.qualityPreset,
+        err: '',
+      }));
+    },
+    [clearPostMediaRefs, setManagedPostPreviewUrl],
+  );
+
   const handleOpenEditPost = (post: ReelPost) => {
     setEditingPostId(post.id);
-    postFileRef.current = null;
+    clearPostMediaRefs();
     const safeCaption = post.caption || '';
     setPostForm({
       kind: post.kind === 'photo' ? 'photo' : 'video',
       url: post.url || '',
       name: safeCaption.slice(0, 32) || 'Existing media',
       isImg: Boolean(post.isImage),
+      filterPreset: normalizeReelFilterPreset(post.filterPreset),
       genre: post.genre || 'Tip',
       discipline: post.discipline || 'general',
       linkedVid: typeof post.vid === 'number' ? post.vid : '',
@@ -4407,12 +4584,12 @@ export default function App() {
   };
 
   const handlePublishPost = async () => {
-    if (postSubmitting) return;
+    if (postSubmitting || postProcessingMedia) return;
 
     if (editingPostId === null && !postForm.url && !postForm.name) {
       setPostForm((prev) => ({
         ...prev,
-        err: 'Choose or record a video or photo first.',
+        err: 'Choose or capture a video or photo first.',
       }));
       return;
     }
@@ -4455,6 +4632,9 @@ export default function App() {
               : postForm.discipline,
             linkedProcedureId: linkedVideo ? linkedVideo.id : null,
             category: linkedVideo ? linkedVideo.category : undefined,
+            filterPreset: postForm.isImg
+              ? undefined
+              : normalizeReelFilterPreset(postForm.filterPreset),
           });
           if (error || !post) {
             setPostForm((prev) => ({
@@ -4478,19 +4658,38 @@ export default function App() {
             ),
           );
           setEditingPostId(null);
-          postFileRef.current = null;
+          clearPostMediaRefs();
           setSheet(null);
           showToast('Reel updated.');
           return;
         }
 
-        const file = postFileRef.current;
+        let file = postFileRef.current;
         if (!file) {
           setPostForm((prev) => ({
             ...prev,
             err: 'Select or record a media file to upload.',
           }));
           return;
+        }
+
+        // If publishing a photo whose selected filter changed after initial compression,
+        // bake the final chosen filter directly into the lightweight KB WebP/JPEG file.
+        if (
+          postForm.isImg &&
+          rawPostPhotoRef.current &&
+          rawPostPhotoRef.current.bakedFilter !== postForm.filterPreset
+        ) {
+          const rebaked = await compressPhotoWithFilter(
+            rawPostPhotoRef.current.blob,
+            {
+              filterPreset: postForm.filterPreset,
+              fileName: rawPostPhotoRef.current.fileName,
+            },
+          );
+          file = rebaked.file;
+          postFileRef.current = file;
+          rawPostPhotoRef.current.bakedFilter = postForm.filterPreset;
         }
 
         const { post, error } = await createReelInSupabase({
@@ -4508,7 +4707,7 @@ export default function App() {
         }
 
         setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
-        postFileRef.current = null;
+        clearPostMediaRefs();
         setSheet(null);
         showToast('Posted to Reels.');
       } finally {
@@ -4530,15 +4729,40 @@ export default function App() {
                   : postForm.discipline,
                 category: linkedVideo ? linkedVideo.category : undefined,
                 vid: linkedVideo ? linkedVideo.id : undefined,
+                filterPreset: postForm.isImg
+                  ? p.filterPreset
+                  : normalizeReelFilterPreset(postForm.filterPreset),
               }
             : p,
         ),
       );
       setEditingPostId(null);
-      postFileRef.current = null;
+      clearPostMediaRefs();
       setSheet(null);
       showToast('Reel updated.');
       return;
+    }
+
+    let localMediaUrl = postForm.url;
+    if (postForm.isImg && rawPostPhotoRef.current) {
+      try {
+        const rebaked = await compressPhotoWithFilter(
+          rawPostPhotoRef.current.blob,
+          {
+            filterPreset: postForm.filterPreset,
+            fileName: rawPostPhotoRef.current.fileName,
+          },
+        );
+        localMediaUrl = URL.createObjectURL(rebaked.file);
+      } catch {
+        // keep preview URL
+      }
+    } else if (postFileRef.current) {
+      try {
+        localMediaUrl = URL.createObjectURL(postFileRef.current);
+      } catch {
+        // keep preview URL
+      }
     }
 
     const roleLabel = resolveUserDisplayTitle({
@@ -4549,7 +4773,7 @@ export default function App() {
 
     const newPost: ReelPost = {
       id: nextIdRef.current++,
-      kind: postForm.kind === 'photo' ? 'photo' : 'video',
+      kind: postForm.isImg ? 'photo' : 'video',
       by: user.name || 'Member',
       role: roleLabel,
       org: '',
@@ -4567,11 +4791,14 @@ export default function App() {
       likes: 0,
       practiceClicks: 0,
       comments: [],
-      url: postForm.url,
+      url: localMediaUrl,
       isImage: postForm.isImg,
+      filterPreset: postForm.isImg
+        ? 'original'
+        : normalizeReelFilterPreset(postForm.filterPreset),
     };
     setPosts((prev) => [newPost, ...prev]);
-    postFileRef.current = null;
+    clearPostMediaRefs();
     setSheet(null);
     showToast('Posted to Reels.');
   };
@@ -6632,7 +6859,7 @@ export default function App() {
             }
             onOpenNewPost={() => {
               setEditingPostId(null);
-              postFileRef.current = null;
+              clearPostMediaRefs();
               setPostForm(createDefaultPostForm());
               setSheet({ kind: 'newpost' });
             }}
@@ -6940,7 +7167,13 @@ export default function App() {
         postForm={postForm}
         inviteForm={inviteForm}
         onChangePostForm={setPostForm}
-        onPickPostFile={handlePickPostFile}
+        onPickPostFile={(file, kindOverride) => {
+          void handlePickPostFile(file, kindOverride);
+        }}
+        onCaptureCameraPhoto={handleCaptureCameraPhoto}
+        onCaptureCameraVideo={handleCaptureCameraVideo}
+        onClearPostMedia={clearPostMediaRefs}
+        postProcessingMedia={postProcessingMedia}
         onPublishPost={handlePublishPost}
         postSubmitting={postSubmitting}
         editingPostId={editingPostId}
@@ -6964,7 +7197,7 @@ export default function App() {
         onOpenFeedbackNotification={handleOpenFeedbackNotification}
         onClose={() => {
           setEditingPostId(null);
-          postFileRef.current = null;
+          clearPostMediaRefs();
           setSheet(null);
         }}
       />

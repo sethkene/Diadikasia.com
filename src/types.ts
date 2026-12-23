@@ -109,6 +109,17 @@ export interface CommentItem {
   ago: string;
 }
 
+export type ReelFilterPreset =
+  | 'original'
+  | 'bright_lab'
+  | 'clinical_crisp'
+  | 'crisp_notes'
+  | 'warm_study'
+  | 'diadikasia_teal'
+  | 'mono_clean';
+
+export type VideoQualityPreset = 'data_saver' | 'standard';
+
 export interface ReelPost {
   id: number;
   authorId?: string;
@@ -132,6 +143,7 @@ export interface ReelPost {
   url?: string;
   mediaPath?: string;
   isImage?: boolean;
+  filterPreset?: ReelFilterPreset;
   isRemoved?: boolean;
   createdAt?: string;
   vid?: number;
@@ -415,6 +427,11 @@ export interface NewPostForm {
   url: string;
   name: string;
   isImg: boolean;
+  filterPreset: ReelFilterPreset;
+  originalBytes?: number;
+  compressedBytes?: number;
+  durationSec?: number;
+  qualityPreset?: VideoQualityPreset;
   err: string;
 }
 
