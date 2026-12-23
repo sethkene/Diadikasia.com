@@ -21,6 +21,11 @@ import { InstructorApplyModal } from './components/InstructorApplyModal';
 import { ProcedureCard } from './components/ProcedureCard';
 import { ProcedureDetailModal } from './components/ProcedureDetailModal';
 import { ProfileView, type AdminSection } from './components/ProfileView';
+import {
+  ReelCameraStudio,
+  type StudioPhotoCompletePayload,
+  type StudioVideoCompletePayload,
+} from './components/ReelCameraStudio';
 import { ReelsView } from './components/ReelsView';
 import { ReviewQueueModal } from './components/ReviewQueueModal';
 import { Splash } from './components/Splash';
@@ -520,6 +525,10 @@ export default function App() {
   const [applyModalOpen, setApplyModalOpen] = useState(false);
 
   const [sheet, setSheet] = useState<SheetState | null>(null);
+  const [studioOpen, setStudioOpen] = useState<boolean>(false);
+  const [studioInitialSource, setStudioInitialSource] = useState<
+    'rec' | 'photo' | 'video'
+  >('rec');
   const [focusedReelRequest, setFocusedReelRequest] = useState<{
     postId: number;
     token: number;
@@ -4469,56 +4478,45 @@ export default function App() {
     }));
   };
 
-  const handleCaptureCameraPhoto = useCallback(
-    (payload: {
-      file: File;
-      rawBlob: Blob;
-      originalBytes: number;
-      compressedBytes: number;
-      filterPreset: ReelFilterPreset;
-    }) => {
-      rawPostPhotoRef.current = {
-        blob: payload.rawBlob,
-        fileName: payload.file.name,
-        bakedFilter: payload.filterPreset,
-      };
+  const handleStudioCompletePhoto = useCallback(
+    (payload: StudioPhotoCompletePayload) => {
+      // Photo already has Tone + AI Hospital Scene + Equipment baked in and compressed to KB with EXIF stripped
+      rawPostPhotoRef.current = null;
       postFileRef.current = payload.file;
-      // Preview from unfiltered 1080px rawBlob so switching filter presets in preview never double-filters
-      const previewUrl = setManagedPostPreviewUrl(payload.rawBlob);
+      const previewUrl = setManagedPostPreviewUrl(payload.file);
       setPostForm((prev) => ({
         ...prev,
-        kind: 'rec',
+        kind: payload.sourceKind,
         url: previewUrl,
         name: payload.file.name,
         isImg: true,
-        filterPreset: payload.filterPreset,
+        filterPreset: 'original',
         originalBytes: payload.originalBytes,
         compressedBytes: payload.compressedBytes,
         durationSec: undefined,
         qualityPreset: undefined,
         err: '',
       }));
+      setStudioOpen(false);
+      setSheet({ kind: 'newpost' });
     },
     [setManagedPostPreviewUrl],
   );
 
-  const handleCaptureCameraVideo = useCallback(
-    (payload: {
-      file: File;
-      durationSec: number;
-      qualityPreset: VideoQualityPreset;
-      filterPreset: ReelFilterPreset;
-    }) => {
+  const handleStudioCompleteVideo = useCallback(
+    (payload: StudioVideoCompletePayload) => {
       if (isSupabaseConfigured) {
-        const fileErr = validateReelMediaFile(payload.file, 'rec');
+        const fileErr = validateReelMediaFile(payload.file, payload.sourceKind);
         if (fileErr) {
           clearPostMediaRefs();
+          setStudioOpen(false);
           setPostForm((prev) => ({
             ...prev,
             url: '',
             name: '',
             err: fileErr,
           }));
+          setSheet({ kind: 'newpost' });
           return;
         }
       }
@@ -4528,17 +4526,19 @@ export default function App() {
       const previewUrl = setManagedPostPreviewUrl(payload.file);
       setPostForm((prev) => ({
         ...prev,
-        kind: 'rec',
+        kind: payload.sourceKind,
         url: previewUrl,
         name: payload.file.name,
         isImg: false,
-        filterPreset: payload.filterPreset,
+        filterPreset: payload.effectsBaked ? 'original' : payload.filterPreset,
         originalBytes: undefined,
         compressedBytes: payload.file.size,
         durationSec: payload.durationSec,
         qualityPreset: payload.qualityPreset,
         err: '',
       }));
+      setStudioOpen(false);
+      setSheet({ kind: 'newpost' });
     },
     [clearPostMediaRefs, setManagedPostPreviewUrl],
   );
@@ -6861,7 +6861,9 @@ export default function App() {
               setEditingPostId(null);
               clearPostMediaRefs();
               setPostForm(createDefaultPostForm());
-              setSheet({ kind: 'newpost' });
+              setStudioInitialSource('rec');
+              setSheet(null);
+              setStudioOpen(true);
             }}
             onTryProcedure={handleTryProcedureFromReel}
             isScreenActive={
@@ -6871,6 +6873,7 @@ export default function App() {
               !contributeOpen &&
               !reviewQueueOpen &&
               !applyModalOpen &&
+              !studioOpen &&
               sheet?.kind !== 'newpost' &&
               sheet?.kind !== 'profile'
             }
@@ -7154,6 +7157,22 @@ export default function App() {
         />
       )}
 
+      <ReelCameraStudio
+        open={studioOpen}
+        initialSource={studioInitialSource}
+        initialFilterPreset={postForm.filterPreset}
+        onCompletePhoto={handleStudioCompletePhoto}
+        onCompleteVideo={handleStudioCompleteVideo}
+        onValidateVideoFile={
+          isSupabaseConfigured
+            ? (file, kind) => validateReelMediaFile(file, kind)
+            : undefined
+        }
+        onClose={() => {
+          setStudioOpen(false);
+        }}
+      />
+
       <BottomSheets
         sheet={sheet}
         accounts={accounts}
@@ -7170,9 +7189,11 @@ export default function App() {
         onPickPostFile={(file, kindOverride) => {
           void handlePickPostFile(file, kindOverride);
         }}
-        onCaptureCameraPhoto={handleCaptureCameraPhoto}
-        onCaptureCameraVideo={handleCaptureCameraVideo}
-        onClearPostMedia={clearPostMediaRefs}
+        onOpenFullScreenStudio={(src) => {
+          setSheet(null);
+          setStudioInitialSource(src || 'rec');
+          setStudioOpen(true);
+        }}
         postProcessingMedia={postProcessingMedia}
         onPublishPost={handlePublishPost}
         postSubmitting={postSubmitting}
