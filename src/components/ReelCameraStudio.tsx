@@ -444,6 +444,7 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
           videoSegmenterRef.current = seg;
         }
         backdropImageRef.current = bgImg;
+        setCameraNotice(null);
         setAiStatusText(null);
       } catch {
         if (!active) return;
@@ -622,10 +623,18 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
 
       const videoEl = videoRef.current;
       const canvasEl = liveCanvasRef.current;
-      if (!videoEl || !canvasEl || videoEl.readyState < 2) return;
+      if (
+        !videoEl ||
+        !canvasEl ||
+        videoEl.readyState < 2 ||
+        videoEl.videoWidth <= 0 ||
+        videoEl.videoHeight <= 0
+      ) {
+        return;
+      }
 
-      const vw = videoEl.videoWidth || 720;
-      const vh = videoEl.videoHeight || 1280;
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
 
       // Keep compositing resolution crisp yet lightweight (max 720px on short edge for smooth mobile fps)
       const qCfg = VIDEO_QUALITY_PRESETS[qualityRef.current];
@@ -698,23 +707,36 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
       });
       if (cancelled || !img.naturalWidth) return;
 
-      let segmenter: ImageSegmenter | null = null;
-      let bgImg: HTMLImageElement | null = null;
-      if (scenePreset !== 'none') {
-        const [seg, bg] = await Promise.all([
-          getImagePersonSegmenter().catch(() => null),
-          loadSceneBackdropImage(scenePreset).catch(() => null),
-        ]);
-        segmenter = seg;
-        bgImg = bg;
-      }
-      if (cancelled) return;
-
       const srcW = img.naturalWidth;
       const srcH = img.naturalHeight;
       const scale = Math.min(1, 1080 / Math.max(srcW, srcH, 1));
       canvasEl.width = Math.max(1, Math.round(srcW * scale));
       canvasEl.height = Math.max(1, Math.round(srcH * scale));
+
+      // Paint photo immediately so the user sees their face right away while AI loads
+      compositeStudioFrame({
+        outputCanvas: canvasEl,
+        source: img,
+        srcW,
+        srcH,
+        mirror: false,
+        tone: tonePreset,
+        scene: 'none',
+        equipment: equipmentPreset,
+        segmenter: null,
+        backdropImage: null,
+        buffers,
+        isVideoSource: false,
+        timeMs: 320,
+      });
+
+      if (scenePreset === 'none') return;
+
+      const [seg, bg] = await Promise.all([
+        getImagePersonSegmenter().catch(() => null),
+        loadSceneBackdropImage(scenePreset).catch(() => null),
+      ]);
+      if (cancelled) return;
 
       compositeStudioFrame({
         outputCanvas: canvasEl,
@@ -725,8 +747,8 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
         tone: tonePreset,
         scene: scenePreset,
         equipment: equipmentPreset,
-        segmenter,
-        backdropImage: bgImg,
+        segmenter: seg,
+        backdropImage: bg,
         buffers,
         isVideoSource: false,
         timeMs: 320,
@@ -1219,14 +1241,14 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
           </div>
         ) : (
           <>
-            {/* Live camera video feed (kept mounted so canvas reads frames cleanly) */}
+            {/* Live camera video feed (kept visible behind canvas so mobile browsers never pause frame decoding) */}
             <video
               ref={videoRef}
               autoPlay
               playsInline
               muted
-              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${
-                needsLiveCanvas ? 'opacity-0 pointer-events-none' : 'opacity-100'
+              className={`absolute inset-0 z-0 w-full h-full object-cover ${
+                needsLiveCanvas ? 'pointer-events-none' : ''
               } ${toneClass} ${facingMode === 'user' ? '-scale-x-100' : ''}`}
             />
 
@@ -1234,7 +1256,7 @@ export const ReelCameraStudio: React.FC<ReelCameraStudioProps> = ({
             {needsLiveCanvas && (
               <canvas
                 ref={liveCanvasRef}
-                className="absolute inset-0 w-full h-full object-cover"
+                className="absolute inset-0 z-10 w-full h-full object-cover bg-black"
               />
             )}
 

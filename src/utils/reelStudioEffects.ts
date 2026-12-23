@@ -172,41 +172,57 @@ export function getHospitalEquipmentDefinition(
 // ---------------------------------------------------------------------------
 // Lazy-loaded MediaPipe Selfie Segmentation (0 KB initial bundle impact)
 // ---------------------------------------------------------------------------
-const MEDIAPIPE_WASM_URL =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
+const MEDIAPIPE_WASM_URLS = [
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm',
+  'https://unpkg.com/@mediapipe/tasks-vision@1.5.0/wasm',
+] as const;
 const SELFIE_SEGMENTER_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 
 let videoSegmenterPromise: Promise<ImageSegmenter> | null = null;
 let imageSegmenterPromise: Promise<ImageSegmenter> | null = null;
 
+async function resolveVisionFileset(
+  vision: typeof import('@mediapipe/tasks-vision'),
+) {
+  let lastErr: unknown;
+  for (const url of MEDIAPIPE_WASM_URLS) {
+    try {
+      return await vision.FilesetResolver.forVisionTasks(url);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error('Unable to load vision WASM fileset.');
+}
+
 async function createPersonSegmenter(
   runningMode: 'VIDEO' | 'IMAGE',
 ): Promise<ImageSegmenter> {
   const vision = await import('@mediapipe/tasks-vision');
-  const fileset = await vision.FilesetResolver.forVisionTasks(
-    MEDIAPIPE_WASM_URL,
-  );
+  const fileset = await resolveVisionFileset(vision);
 
+  // Use WASM SIMD CPU delegate first: selfie_segmenter.tflite is only ~250 KB
+  // and runs directly in CPU memory without mobile WebGL2 float-texture readback
+  // bugs (which often return all-zero/NaN confidence masks on Android & iOS).
   try {
-    return await vision.ImageSegmenter.createFromOptions(fileset, {
-      baseOptions: {
-        modelAssetPath: SELFIE_SEGMENTER_MODEL_URL,
-        delegate: 'GPU',
-      },
-      runningMode,
-      outputCategoryMask: false,
-      outputConfidenceMasks: true,
-    });
-  } catch {
-    // Graceful CPU fallback when WebGL delegate is unsupported on older devices
     return await vision.ImageSegmenter.createFromOptions(fileset, {
       baseOptions: {
         modelAssetPath: SELFIE_SEGMENTER_MODEL_URL,
         delegate: 'CPU',
       },
       runningMode,
-      outputCategoryMask: false,
+      outputCategoryMask: true,
+      outputConfidenceMasks: true,
+    });
+  } catch {
+    return await vision.ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: SELFIE_SEGMENTER_MODEL_URL,
+        delegate: 'GPU',
+      },
+      runningMode,
+      outputCategoryMask: true,
       outputConfidenceMasks: true,
     });
   }
@@ -305,6 +321,29 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function computeCoverCrop(
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): { sx: number; sy: number; sw: number; sh: number } {
+  const srcAspect = srcW / srcH;
+  const dstAspect = dstW / dstH;
+  let sx = 0;
+  let sy = 0;
+  let sw = srcW;
+  let sh = srcH;
+
+  if (srcAspect > dstAspect) {
+    sw = srcH * dstAspect;
+    sx = (srcW - sw) * 0.5;
+  } else {
+    sh = srcW / dstAspect;
+    sy = (srcH - sh) * 0.5;
+  }
+  return { sx, sy, sw, sh };
+}
+
 /**
  * Draws a video/image source into a destination rectangle using true object-cover
  * aspect-ratio cropping and optional horizontal mirroring (for selfie cameras).
@@ -320,20 +359,7 @@ export function drawCoverSource(
 ) {
   if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return;
 
-  const srcAspect = srcW / srcH;
-  const dstAspect = dstW / dstH;
-  let sx = 0;
-  let sy = 0;
-  let sw = srcW;
-  let sh = srcH;
-
-  if (srcAspect > dstAspect) {
-    sw = srcH * dstAspect;
-    sx = (srcW - sw) * 0.5;
-  } else {
-    sh = srcW / dstAspect;
-    sy = (srcH - sh) * 0.5;
-  }
+  const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, dstW, dstH);
 
   ctx.save();
   if (mirror) {
@@ -345,15 +371,54 @@ export function drawCoverSource(
 }
 
 /**
- * Writes MediaPipe person confidence Float32Array into an alpha mask canvas
- * with soft edge feathering to prevent harsh cutout halos around hair/scrubs.
+ * Draws the maskCanvas using the exact same proportional crop rectangle as the
+ * source video/image frame so the cutout aligns pixel-for-pixel with the user's
+ * face regardless of mask resolution (e.g. 256x256 vs 9:16 portrait camera).
+ */
+function drawAlignedMask(
+  ctx: CanvasRenderingContext2D,
+  maskCanvas: HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+  mirror = false,
+) {
+  const maskW = maskCanvas.width;
+  const maskH = maskCanvas.height;
+  if (maskW <= 0 || maskH <= 0 || srcW <= 0 || srcH <= 0) return;
+
+  const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, dstW, dstH);
+  const mx = (sx / srcW) * maskW;
+  const my = (sy / srcH) * maskH;
+  const mw = (sw / srcW) * maskW;
+  const mh = (sh / srcH) * maskH;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (mirror) {
+    ctx.translate(dstW, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(maskCanvas, mx, my, mw, mh, 0, 0, dstW, dstH);
+  ctx.restore();
+}
+
+/**
+ * Writes MediaPipe person confidence Float32Array into an alpha mask canvas.
+ * Returns false if the buffer is corrupted (all zeros / NaN) so we never erase
+ * the user's face into an empty backdrop.
  */
 function writeConfidenceMaskToCanvas(
   buffers: StudioCompositorBuffers,
   confidence: Float32Array,
   maskW: number,
   maskH: number,
-) {
+  invert: boolean,
+): boolean {
+  if (maskW <= 0 || maskH <= 0 || confidence.length === 0) return false;
+
   if (buffers.maskCanvas.width !== maskW || buffers.maskCanvas.height !== maskH) {
     buffers.maskCanvas.width = maskW;
     buffers.maskCanvas.height = maskH;
@@ -365,9 +430,27 @@ function writeConfidenceMaskToCanvas(
 
   const data = buffers.maskImageData.data;
   const len = Math.min(confidence.length, maskW * maskH);
+  let hasAnyNonZeroSignal = false;
+  let validCount = 0;
 
   for (let i = 0; i < len; i++) {
-    const alpha = Math.round(smoothstep(0.32, 0.72, confidence[i]) * 255);
+    const raw = confidence[i];
+    if (!Number.isFinite(raw)) {
+      const p = i * 4;
+      data[p] = 255;
+      data[p + 1] = 255;
+      data[p + 2] = 255;
+      data[p + 3] = 255;
+      continue;
+    }
+    validCount++;
+    if (raw > 0.0001) {
+      hasAnyNonZeroSignal = true;
+    }
+    const personProb = invert ? 1 - raw : raw;
+    // Generous lower threshold keeps faces, darker skin tones, hair, and white
+    // lab coats solid even in dim wards/rooms while cleanly removing background.
+    const alpha = Math.round(smoothstep(0.18, 0.52, personProb) * 255);
     const p = i * 4;
     data[p] = 255;
     data[p + 1] = 255;
@@ -375,7 +458,54 @@ function writeConfidenceMaskToCanvas(
     data[p + 3] = alpha;
   }
 
+  if (validCount === 0 || !hasAnyNonZeroSignal) {
+    return false;
+  }
+
   buffers.maskCtx.putImageData(buffers.maskImageData, 0, 0);
+  return true;
+}
+
+/**
+ * Fallback writer using categoryMask (Uint8Array) when confidenceMasks are
+ * unavailable or zeroed out on a particular browser/device.
+ */
+function writeCategoryMaskToCanvas(
+  buffers: StudioCompositorBuffers,
+  categories: Uint8Array,
+  maskW: number,
+  maskH: number,
+  personCategory: number,
+): boolean {
+  if (maskW <= 0 || maskH <= 0 || categories.length === 0) return false;
+
+  if (buffers.maskCanvas.width !== maskW || buffers.maskCanvas.height !== maskH) {
+    buffers.maskCanvas.width = maskW;
+    buffers.maskCanvas.height = maskH;
+    buffers.maskImageData = buffers.maskCtx.createImageData(maskW, maskH);
+  }
+  if (!buffers.maskImageData) {
+    buffers.maskImageData = buffers.maskCtx.createImageData(maskW, maskH);
+  }
+
+  const data = buffers.maskImageData.data;
+  const len = Math.min(categories.length, maskW * maskH);
+  let personPixels = 0;
+
+  for (let i = 0; i < len; i++) {
+    const isPerson =
+      personCategory === 0 ? categories[i] === 0 : categories[i] !== 0;
+    if (isPerson) personPixels++;
+    const p = i * 4;
+    data[p] = 255;
+    data[p + 1] = 255;
+    data[p + 2] = 255;
+    data[p + 3] = isPerson ? 255 : 0;
+  }
+
+  if (personPixels === 0) return false;
+  buffers.maskCtx.putImageData(buffers.maskImageData, 0, 0);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -840,8 +970,8 @@ export function compositeStudioFrame({
   // Run person segmentation only when a hospital scene or soft blur is active
   let hasMask = false;
   if (scene !== 'none' && segmenter) {
+    let result: ReturnType<ImageSegmenter['segment']> | undefined;
     try {
-      let result;
       if (isVideoSource && source instanceof HTMLVideoElement) {
         const now = Math.max(
           performance.now(),
@@ -855,15 +985,72 @@ export function compositeStudioFrame({
         );
       }
 
-      const mask = result.confidenceMasks?.[0];
-      if (mask) {
-        const conf = mask.getAsFloat32Array();
-        writeConfidenceMaskToCanvas(buffers, conf, mask.width, mask.height);
-        hasMask = true;
+      const labels = (segmenter.getLabels?.() || []).map((l) =>
+        l.trim().toLowerCase(),
+      );
+      const masks = result.confidenceMasks;
+
+      if (masks && masks.length > 0) {
+        let targetMask = masks[0];
+        let invert = false;
+
+        if (masks.length >= 2) {
+          const personIdx = labels.findIndex(
+            (l) =>
+              l.includes('selfie') ||
+              l.includes('person') ||
+              l.includes('human'),
+          );
+          const bgIdx = labels.findIndex((l) => l.includes('background'));
+          if (personIdx >= 0 && masks[personIdx]) {
+            targetMask = masks[personIdx];
+            invert = false;
+          } else if (bgIdx >= 0 && masks[bgIdx]) {
+            targetMask = masks[bgIdx];
+            invert = true;
+          } else {
+            // Standard 2-class output: index 0 = background, index 1 = person
+            targetMask = masks[1];
+            invert = false;
+          }
+        } else {
+          // Single-channel model (e.g. selfie_segmenter.tflite -> labels = ['selfie'])
+          const label0 = labels[0] || '';
+          invert = label0.includes('background');
+        }
+
+        const conf = targetMask.getAsFloat32Array();
+        hasMask = writeConfidenceMaskToCanvas(
+          buffers,
+          conf,
+          targetMask.width,
+          targetMask.height,
+          invert,
+        );
       }
-      result.close();
+
+      // Fallback to categoryMask if confidenceMasks were empty/zeroed
+      if (!hasMask && result.categoryMask) {
+        const cat = result.categoryMask.getAsUint8Array();
+        const label0 = labels[0] || '';
+        const personCategory =
+          label0.includes('selfie') || label0.includes('person') ? 0 : 1;
+        hasMask = writeCategoryMaskToCanvas(
+          buffers,
+          cat,
+          result.categoryMask.width,
+          result.categoryMask.height,
+          personCategory,
+        );
+      }
     } catch {
       hasMask = false;
+    } finally {
+      try {
+        result?.close();
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
 
@@ -898,7 +1085,7 @@ export function compositeStudioFrame({
     }
     ctx.restore();
 
-    // 2. Render person layer onto personCanvas and cut out using feathered mask
+    // 2. Render person layer onto personCanvas and cut out using pixel-aligned mask
     if (buffers.personCanvas.width !== w || buffers.personCanvas.height !== h) {
       buffers.personCanvas.width = w;
       buffers.personCanvas.height = h;
@@ -907,26 +1094,17 @@ export function compositeStudioFrame({
     pCtx.save();
     pCtx.clearRect(0, 0, w, h);
     pCtx.globalCompositeOperation = 'source-over';
+    pCtx.filter = 'none';
     if (toneCss && typeof pCtx.filter === 'string') {
       pCtx.filter = toneCss;
     }
     drawCoverSource(pCtx, source, srcW, srcH, w, h, mirror);
-    pCtx.filter = 'none';
 
-    // Apply person confidence mask using exact same cover crop + mirror transform
+    // Apply person alpha mask cleanly (no ctx.filter during destination-in so
+    // iOS Safari & Android WebKit never blank out the person cutout!)
+    pCtx.filter = 'none';
     pCtx.globalCompositeOperation = 'destination-in';
-    if (typeof pCtx.filter === 'string') {
-      pCtx.filter = 'blur(1.5px)';
-    }
-    drawCoverSource(
-      pCtx,
-      buffers.maskCanvas,
-      buffers.maskCanvas.width,
-      buffers.maskCanvas.height,
-      w,
-      h,
-      mirror,
-    );
+    drawAlignedMask(pCtx, buffers.maskCanvas, srcW, srcH, w, h, mirror);
     pCtx.restore();
 
     // 3. Composite masked person cleanly over the hospital backdrop
